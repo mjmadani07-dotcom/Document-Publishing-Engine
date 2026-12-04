@@ -4,7 +4,7 @@ Word is the sole published artifact. PDF render is QA only. This is not a stable
 
 ## Reproduce the portable checks
 
-Keep converter.py, markdown_preflight.py, document_settings.py, content_gate.py, graphviz_backend.py, svg_diagram_backend.py, diagram_gate.py and document_config.json together in the same directory. Existing CLI and Spyder settings remain in converter.py; do not copy only that file when migrating. Preserve local fonts/logo paths via configuration. Existing strict flags remain opt-in. Do not overwrite existing project sources or install dependencies without review. The normalized-math cache fingerprint changed; old entries can remain but are not used by the new fingerprint.
+Keep converter.py, markdown_preflight.py, document_settings.py, content_gate.py, graphviz_backend.py, svg_diagram_backend.py, diagram_gate.py, diagram_fonts.py and document_config.json together in the same directory. Existing CLI and Spyder settings remain in converter.py; do not copy only that file when migrating. Preserve local fonts/logo paths via configuration. Existing strict flags remain opt-in. Do not overwrite existing project sources or install dependencies without review. The normalized-math cache fingerprint changed; old entries can remain but are not used by the new fingerprint.
 
 From repository root, with the documented runtime dependencies, Pandoc, Graphviz and Inkscape installed for the complete QA suite (Inkscape remains optional for default conversion):
 
@@ -31,3 +31,5 @@ See reports/integration-qa-initial.md and ROADMAP.md for current status.
 Technical data check: preserve literal date-like identifiers and ambiguous unqualified numeric tokens. Only explicit date fields or date cues are normalized. Include mixed-script digits and known unit examples in the Word postprocess verification. Inspect compact bypass departure and target direction against the actual DSL; check general-layout edges manually.
 
 Before changing production page fields, use the synthetic mixed-orientation diagnostic and manual Word procedure in docs/word-numbering-qa.md. A 6-to-7 page edit and refresh must preserve native fields and technical controls, with exact Persian page/total numbers and TOC after Word export. LibreOffice numeric continuity passed but Persian digit extraction failed; do not treat this as Word acceptance.
+
+For diagram typography acceptance, install Vazirmatn on the generation system from its official project and use explicit `--diagram-font "Vazirmatn" --strict-diagrams`. Inspect `font_requested`, `font_selected`, `font_selection` in the separate report, check all labels and mixed Persian/Latin text, and review the Word-exported PDF at print size. A successful automatic fallback is not Vazirmatn acceptance. No font files are bundled. See docs/svg-diagrams.md.
