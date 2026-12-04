@@ -12,7 +12,7 @@ TESTS = ROOT / 'tests'
 GROUPS = {
     'math': ('test_math_fidelity', 'test_math_gate', 'test_math_publication', 'test_math_text'),
     'graph': ('test_process_graphviz', 'test_svg_diagrams'),
-    'content-layout': ('test_content_gate', 'test_header', 'test_layout', 'test_wide_table_fit', 'test_text_integrity'),
+    'content-layout': ('test_content_gate', 'test_header', 'test_layout', 'test_wide_table_fit', 'test_text_integrity', 'test_word_typography', 'test_numbering_qa'),
     'settings': ('test_profiles', 'test_document_settings', 'test_templates', 'test_preflight'),
 }
 
