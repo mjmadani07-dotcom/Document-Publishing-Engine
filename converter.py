@@ -2160,216 +2160,106 @@ def _add_logo(
         warnings.warn(f"لوگو قابل درج نیست ({logo_path}): {exc}")
 
 
+def _validated_header_logo(path):
+    """Return a usable image only; invalid assets do not reserve empty columns."""
+    if path is None:
+        return None
+    try:
+        with Image.open(path) as image:
+            if min(image.size) <= 0:
+                raise ValueError("empty image")
+            image.verify()
+        # Word insertion supports a narrower set of formats than Pillow.
+        from docx.image.image import Image as WordImage
+        WordImage.from_file(str(path))
+        return path
+    except Exception:
+        warnings.warn(f"لوگوی نامعتبر؛ ستون آن در سربرگ ایجاد نشد: {Path(path).name}")
+        return None
+
+
 def build_header(
     section,
     document_title: str,
     document_date: str,
     project_title: str = HEADER_PROJECT_TITLE,
 ) -> None:
-
+    """Compact header; preserve full title unless an explicit short title is configured."""
     if not HEADER_ENABLED:
         return
-
-    if ACTIVE_DOCUMENT_PROFILE == "tender":
-        header = section.header
-        header.is_linked_to_previous = False
-        content_width = (
-            section.page_width.inches
-            - section.left_margin.inches
-            - section.right_margin.inches
-        )
-        table = header.add_table(rows=2, cols=3, width=Inches(content_width))
-        table.alignment = WD_TABLE_ALIGNMENT.CENTER
-        table.autofit = False
-        set_table_fixed_layout(table)
-        # سربرگِ شبکه‌بندی‌شده: قاب بیرونی و خطوط داخلی پررنگ،
-        # تا لوگوها، عنوان پروژه، تاریخ، عنوان مدرک و شناسه از هم تفکیک شوند.
-        set_table_borders(table, color="000000", size=12)
-        # ستون شناسه عمداً عریض‌تر است تا کد لاتین سند هرگز میان دو سطر شکسته نشود.
-        widths = [content_width * 0.18, content_width * 0.56, content_width * 0.26]
-        for col, width in zip(table.columns, widths):
-            col.width = Inches(width)
-        for row in table.rows:
-            set_row_cant_split(row)
-            for idx, cell in enumerate(row.cells):
-                set_cell_width(cell, widths[idx])
-                set_cell_margins(cell, top=25, start=45, bottom=25, end=45)
-                _set_cell_center(cell)
-
-        _add_logo(table.cell(0, 0), LOGO_Contractor, max_width=0.82, max_height=0.58)
-        _add_logo(table.cell(0, 2), LOGO_Employer, max_width=0.82, max_height=0.58)
-        project = table.cell(0, 1).paragraphs[0]
-        project.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        project.paragraph_format.space_after = Pt(0)
-        project.paragraph_format.space_before = Pt(0)
-        set_paragraph_rtl(project, True)
-        if project_title:
-            add_directional_text_runs(project, project_title, font_size=9.2, bold=True, default_direction="rtl")
-
-        # ردیف دوم: تاریخ، عنوان مدرک و شناسه/ویرایش. کد لاتین در یک سطر مستقل
-        # و LTR قرار می‌گیرد تا در هر نسخه Word وسط شناسه شکسته نشود.
-        cells = [table.cell(1, i).paragraphs[0] for i in range(3)]
-        for paragraph in cells:
-            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            paragraph.paragraph_format.space_after = Pt(0)
-            paragraph.paragraph_format.space_before = Pt(0)
-            set_paragraph_rtl(paragraph, True)
-        add_directional_text_runs(cells[0], f"تاریخ: {document_date or '—'}", font_size=7.2, default_direction="rtl")
-        add_directional_text_runs(cells[1], f"نام مدرک: {full_header_title(document_title)}", font_size=7.3, bold=True, default_direction="rtl", allow_wrapping=True)
-
-        code = CURRENT_DOCUMENT_METADATA.get("code", "")
-        revision = CURRENT_DOCUMENT_METADATA.get("revision", "")
-        code_cell = table.cell(1, 2)
-        code_label = code_cell.paragraphs[0]
-        code_label.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        code_label.paragraph_format.space_after = Pt(0)
-        code_label.paragraph_format.space_before = Pt(0)
-        set_paragraph_rtl(code_label, True)
-        add_directional_text_runs(code_label, "کد سند", font_size=6.4, bold=True, default_direction="rtl")
-
-        if code:
-            code_line = code_cell.add_paragraph()
-            code_line.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            code_line.paragraph_format.space_before = Pt(0)
-            code_line.paragraph_format.space_after = Pt(0)
-            code_line.paragraph_format.keep_together = True
-            set_paragraph_rtl(code_line, False)
-            code_run = code_line.add_run(code)
-            set_run_font(code_run, font_name=LATIN_FONT_NAME, size=7.0, rtl=False)
-
-        if revision:
-            revision_line = code_cell.add_paragraph()
-            revision_line.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            revision_line.paragraph_format.space_before = Pt(0)
-            revision_line.paragraph_format.space_after = Pt(0)
-            set_paragraph_rtl(revision_line, True)
-            add_directional_text_runs(revision_line, f"ویرایش: {revision}", font_size=6.6, default_direction="rtl")
-
-        has_branding = bool(project_title or LOGO_Contractor or LOGO_Employer)
-        table.rows[0].height = Inches(0.70 if has_branding else 0.12)
-        table.rows[1].height = Inches(0.47)
-        for row in table.rows:
-            row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
-        section.header_distance = Cm(0.25)
-        return
-
     header = section.header
     header.is_linked_to_previous = False
-
-    content_width = (
-        section.page_width.inches
-        - section.left_margin.inches
-        - section.right_margin.inches
-    )
-
-    table = header.add_table(
-        rows=2,
-        cols=3,
-        width=Inches(content_width),
-    )
-
+    # Rebuild idempotently; keep a minimal empty paragraph required by the story.
+    for child in list(header._element):
+        header._element.remove(child)
+    lead = header.add_paragraph()
+    lead.paragraph_format.space_before = Pt(0)
+    lead.paragraph_format.space_after = Pt(0)
+    lead.paragraph_format.line_spacing = Pt(1)
+    contractor = _validated_header_logo(LOGO_Contractor)
+    employer = _validated_header_logo(LOGO_Employer)
+    title = full_header_title(str(DOCUMENT_SETTINGS.get("header", {}).get("short_title") or document_title))
+    items = ([('logo', contractor)] if contractor else []) + [('title', title)] + ([('logo', employer)] if employer else [])
+    width = section.page_width.inches-section.left_margin.inches-section.right_margin.inches
+    logo_width = min(.98, width * .18)
+    widths = [logo_width if kind=='logo' else width-logo_width*(len(items)-1) for kind,_ in items]
+    code = CURRENT_DOCUMENT_METADATA.get('code', '')
+    revision = CURRENT_DOCUMENT_METADATA.get('revision', '')
+    standard = ACTIVE_DOCUMENT_PROFILE != 'tender'
+    metadata = bool(document_date or code or revision or standard)
+    table = header.add_table(rows=2 if metadata else 1, cols=len(items), width=Inches(width))
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.autofit = False
-
     set_table_fixed_layout(table)
-    set_table_borders(table, color="000000", size=10)
-
-    widths = [
-        content_width * 0.20,
-        content_width * 0.60,
-        content_width * 0.20,
-    ]
-
-    for col, width in zip(table.columns, widths):
-        col.width = Inches(width)
+    _set_table_border_edges(table, bottom={'color':'000000' if not standard else BORDER_COLOR, 'size':6})
+    for col,w in zip(table.columns,widths):
+        col.width=Inches(w)
+    def prepare(p):
+        p.alignment=WD_ALIGN_PARAGRAPH.CENTER
+        p.paragraph_format.space_before=Pt(0)
+        p.paragraph_format.space_after=Pt(0)
+        p.paragraph_format.line_spacing=1.0
+        set_paragraph_rtl(p,True)
+    for i,(kind,value) in enumerate(items):
+        cell=table.cell(0,i)
+        set_cell_width(cell,widths[i])
+        set_cell_margins(cell,top=20,start=35,bottom=20,end=35)
+        cell.vertical_alignment=WD_CELL_VERTICAL_ALIGNMENT.CENTER
+        p=cell.paragraphs[0]
+        prepare(p)
+        if kind=='logo':
+            _add_logo(cell,value,max_width=max(.2,widths[i]-.28),max_height=.40)
+        else:
+            if project_title:
+                add_directional_text_runs(p,project_title,font_size=8.5,bold=True,default_direction='rtl',allow_wrapping=True)
+                p=cell.add_paragraph(); prepare(p)
+            add_directional_text_runs(p,title,font_size=8.8,bold=True,default_direction='rtl',allow_wrapping=True)
+    if metadata:
+        cell=table.cell(1,0)
+        if len(items)>1:
+            cell=cell.merge(table.cell(1,len(items)-1))
+        set_cell_margins(cell,top=20,start=35,bottom=20,end=35)
+        p=cell.paragraphs[0];prepare(p)
+        for extra in list(cell.paragraphs)[1:]:
+            if not extra.text:
+                extra._p.getparent().remove(extra._p)
+        parts=[v for v in (f'تاریخ: {document_date}' if document_date else '',f'کد سند: {code}' if code else '',f'ویرایش: {revision}' if revision else '') if v]
+        if parts:
+            add_directional_text_runs(p,'  |  '.join(parts),font_size=7.8,default_direction='rtl',allow_wrapping=True)
+        if standard:
+            add_directional_text_runs(p,('  |  ' if parts else '')+'صفحه ',font_size=7.8,default_direction='rtl')
+            set_page_number_field(p,'PAGE',size=7.8)
+            add_directional_text_runs(p,' از ',font_size=7.8,default_direction='rtl')
+            set_page_number_field(p,'NUMPAGES',size=7.8)
     for row in table.rows:
-
         set_row_cant_split(row)
-
-        for idx, cell in enumerate(row.cells):
-
-            set_cell_width(cell, widths[idx])
-            set_cell_margins(
-                cell,
-                top=35,
-                start=55,
-                bottom=35,
-                end=55,
-            )
-
-            _set_cell_center(cell)
-
-    # ردیف اول: لوگوی پیمانکار | عنوان پروژه | لوگوی کارفرما
-
-    _add_logo(table.cell(0, 0), LOGO_Contractor)
-
-    center = table.cell(0, 1).paragraphs[0]
-
-    center.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    center.paragraph_format.space_after = Pt(0)
-    center.paragraph_format.space_before = Pt(0)
-
-    set_paragraph_rtl(center, True)
-
-    if project_title:
-        add_directional_text_runs(
-            center,
-            project_title,
-            font_size=10.2,
-            bold=True,
-            default_direction="rtl",
-        )
-
-    _add_logo(table.cell(0, 2), LOGO_Employer)
-
-    # ردیف دوم: تاریخ | عنوان سند | شماره صفحه
-
-    left = table.cell(1, 0).paragraphs[0]
-
-    left.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    set_paragraph_rtl(left, True)
-
-    r = left.add_run(f"تاریخ: {document_date or '—'}")
-    set_run_font(r, size=7.8, bold=True, rtl=True)
-
-    middle = table.cell(1, 1).paragraphs[0]
-
-    middle.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    middle.paragraph_format.space_before = Pt(0)
-    middle.paragraph_format.space_after = Pt(0)
-    set_paragraph_rtl(middle, True)
-
-    add_directional_text_runs(
-        middle,
-        f"نام مدرک: {full_header_title(document_title)}",
-        font_size=7.6,
-        bold=True,
-        default_direction="rtl",
-        allow_wrapping=True,
-    )
-
-    right = table.cell(1, 2).paragraphs[0]
-
-    right.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    set_paragraph_rtl(right, True)
-
-    r = right.add_run("صفحه ")
-    set_run_font(r, size=7.8, bold=True, rtl=True)
-
-    set_page_number_field(right, "PAGE")
-
-    r = right.add_run(" از ")
-    set_run_font(r, size=7.8, bold=True, rtl=True)
-
-    set_page_number_field(right, "NUMPAGES")
-
-    has_branding = bool(project_title or LOGO_Contractor or LOGO_Employer)
-    table.rows[0].height = Inches(0.62 if has_branding else 0.10)
-    table.rows[1].height = Inches(0.27)
-    for row in table.rows:
-        row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
-
-    section.header_distance = Cm(0.35)
+    # Header table has a required trailing paragraph; keep it compact.
+    for p in header.paragraphs:
+        if not p.text:
+            p.paragraph_format.space_before=Pt(0)
+            p.paragraph_format.space_after=Pt(0)
+            p.paragraph_format.line_spacing=Pt(1)
+    section.header_distance=Cm(.35)
 
 
 def build_footer(section) -> None:
@@ -10284,7 +10174,10 @@ def convert_markdown_to_docx(
 
     document_title, document_date = extract_document_metadata(markdown_text)
     heading_level_offset = 0
-    document_metadata: dict[str, str] = {}
+    # Standard profiles can use header metadata without removing the source lines.
+    source_lines = markdown_text.splitlines()
+    _, title_index = _find_initial_document_title(source_lines)
+    document_metadata, _ = _extract_initial_metadata_block(source_lines, title_index)
 
     if ACTIVE_DOCUMENT_PROFILE == "tender":
         document_title, document_metadata, markdown_text, heading_level_offset = (
