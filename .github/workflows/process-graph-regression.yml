@@ -1,0 +1,29 @@
+name: Math and process graph regression
+
+on:
+  pull_request:
+    paths:
+      - 'converter.py'
+      - 'graphviz_backend.py'
+      - 'document_config.json'
+      - 'tests/**'
+      - 'requirements.txt'
+      - '.github/workflows/process-graph-regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  portable-structural:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y pandoc graphviz fonts-dejavu-core fonts-noto-core
+      - run: dot -V
+      - run: python -m py_compile converter.py graphviz_backend.py
+      - run: python -m unittest discover -s tests -p 'test_*.py' -v
