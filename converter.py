@@ -587,12 +587,55 @@ def _verify_math_integrity(root, source: str, spans, work_dir: Path) -> int:
         line, column = _offset_location(source, start)
         latex = source[start+len(delimiter):end-len(delimiter)]
         try:
-            expected = _extract_omml_from_pandoc(latex, work_dir)
+            expected = _extract_omml_from_pandoc(latex, work_dir, use_persistent_cache=False)
         except Exception as exc:
             raise RuntimeError(f"Math integrity: equation {index}, line {line}, column {column}: {exc}") from exc
         if _math_tree_signature(expected) != _math_tree_signature(node):
             raise RuntimeError(f"Math integrity: equation {index}, line {line}, column {column}: OMML differs from source; publication blocked")
     return len(actual)
+
+
+def _docx_math_signatures(path: Path):
+    with zipfile.ZipFile(path, "r") as archive:
+        root = etree.fromstring(archive.read("word/document.xml"),
+                                parser=etree.XMLParser(resolve_entities=False, no_network=True))
+    return tuple(_math_tree_signature(node) for node in root.iter(f"{{{_MATH_NS}}}oMath"))
+
+
+def _verify_saved_math(path: Path, expected, stage: str) -> None:
+    if _docx_math_signatures(path) != expected:
+        raise RuntimeError(f"Math integrity ({stage}): serialized OMML differs; publication blocked")
+    _progress(f"Math integrity ({stage}): PASS ({len(expected)} equations)")
+
+
+def _protect_math_table_pipes(md, source: str) -> str:
+    """Hide pipes within math until after Markdown block/table splitting.
+
+    Preserve exact LaTeX, including escaped double bars. Restore token content
+    before inline parsing. The marker must not occur in the input.
+    """
+    marker = "DPEMATHTABLEPIPE" + hashlib.sha256(source.encode("utf-8")).hexdigest()[:16] + "X"
+    while marker in source:
+        marker += "X"
+    spans = _find_latex_math_spans(source)
+    pieces = []
+    cursor = 0
+    for start, end, delimiter in spans:
+        if delimiter != "$" or "\n" in source[start:end] or "|" not in source[start:end]:
+            continue
+        pieces.extend((source[cursor:start], source[start:end].replace("|", marker)))
+        cursor = end
+    if not pieces:
+        return source
+    pieces.append(source[cursor:])
+
+    def restore(state):
+        for token in state.tokens:
+            if token.content:
+                token.content = token.content.replace(marker, "|")
+
+    md.core.ruler.before("inline", "restore_math_table_pipes", restore)
+    return "".join(pieces)
 
 
 def _offset_location(text: str, offset: int) -> tuple[int, int]:
@@ -3076,7 +3119,7 @@ def normalize_math(latex: str) -> str:
     return latex
 
 
-def _extract_omml_from_pandoc(latex: str, work_dir: Path):
+def _extract_omml_from_pandoc(latex: str, work_dir: Path, *, use_persistent_cache: bool = True):
     """
     تبدیل LaTeX به Office Math Markup Language با Pandoc.
     خروجی در Word یک معادله بومی و قابل ویرایش است، نه تصویر.
@@ -3096,11 +3139,11 @@ def _extract_omml_from_pandoc(latex: str, work_dir: Path):
         return etree.fromstring(cache_file.read_bytes())
 
     persistent_file = None
-    if ENABLE_PERSISTENT_MATH_CACHE:
+    if ENABLE_PERSISTENT_MATH_CACHE and use_persistent_cache:
         try:
             exe = Path(pandoc).resolve()
             stamp = exe.stat()
-            fingerprint = hashlib.sha256(f"{exe}|{stamp.st_size}|{stamp.st_mtime_ns}".encode()).hexdigest()[:20]
+            fingerprint = hashlib.sha256(f"omml-v2|{exe}|{stamp.st_size}|{stamp.st_mtime_ns}".encode()).hexdigest()[:20]
             persistent_file = MATH_CACHE_DIR / fingerprint / cache_file.name
             if persistent_file.exists():
                 cached = etree.fromstring(persistent_file.read_bytes(), parser=etree.XMLParser(resolve_entities=False, no_network=True))
@@ -10299,6 +10342,7 @@ def convert_markdown_to_docx(
     markdown_text = isolate_display_math_blocks(markdown_text)
     markdown_text = normalize_markdown_ordered_lists(markdown_text)
     md.inline.ruler.before("escape", "protect_inline_latex", _protect_inline_latex)
+    markdown_text = _protect_math_table_pipes(md, markdown_text)
     tokens = md.parse(markdown_text)
     sanitize_markdown_tokens(tokens)
 
@@ -10578,10 +10622,19 @@ def convert_markdown_to_docx(
             verified_count = _verify_math_integrity(doc.element, strict_math_source, strict_math_spans, Path(verify_dir))
         _progress(f"Math integrity (pre-save): PASS ({verified_count} equations)")
 
-    doc.save(output_path)
-
-    if TENDER_GRAYSCALE_ENABLED:
-        _apply_tender_grayscale_theme(output_path)
+    if STRICT_MATH_MODE:
+        expected = tuple(_math_tree_signature(node) for node in doc.element.iter(f"{{{_MATH_NS}}}oMath"))
+        with tempfile.TemporaryDirectory(prefix=".dpe-save-", dir=output_path.parent) as stage_dir:
+            staged = Path(stage_dir) / output_path.name
+            doc.save(staged)
+            if TENDER_GRAYSCALE_ENABLED:
+                _apply_tender_grayscale_theme(staged)
+            _verify_saved_math(staged, expected, "serialized")
+            os.replace(staged, output_path)
+    else:
+        doc.save(output_path)
+        if TENDER_GRAYSCALE_ENABLED:
+            _apply_tender_grayscale_theme(output_path)
 
     if DIAGRAM_CONVERSION_REPORT:
         report_path = output_path.with_suffix(".diagram-report.json")
@@ -12733,7 +12786,13 @@ def main() -> int:
         )
         return 2
 
+    publication_stage = None
     try:
+        final_output = output_path
+        if STRICT_MATH_MODE:
+            final_output.parent.mkdir(parents=True, exist_ok=True)
+            publication_stage = tempfile.TemporaryDirectory(prefix=".dpe-publication-", dir=final_output.parent)
+            output_path = Path(publication_stage.name) / final_output.name
 
         render_start = time.monotonic()
         _progress("مرحله ۱: تولید DOCX اولیه")
@@ -12747,6 +12806,7 @@ def main() -> int:
             config_path=args.config,
         )
 
+        expected_math = _docx_math_signatures(result) if STRICT_MATH_MODE else ()
         _progress(f"زمان تولید اولیه: {time.monotonic() - render_start:.2f} ثانیه | {result}")
         # Always finish direct XML corrections before calling external Word.
         _progress("مرحله ۲: اصلاح مستقیم OOXML")
@@ -12772,6 +12832,21 @@ def main() -> int:
                     print(f"  {key}: {value}")
         else:
             _progress("Fast: بازپردازش Word غیرفعال است؛ فهرست مطالب، شماره صفحات و صفحه‌بندی در Word بررسی شوند.")
+
+        if STRICT_MATH_MODE:
+            _verify_saved_math(result, expected_math, "postprocess")
+            if word_failed:
+                raise RuntimeError("Strict publication blocked: requested Word postprocessing failed")
+            # Report metadata must identify the published path, not the staging directory.
+            staged_report = result.with_suffix(".diagram-report.json")
+            if staged_report.exists():
+                report = json.loads(staged_report.read_text(encoding="utf-8"))
+                report["output"] = str(final_output)
+                staged_report.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(result, final_output)
+            if staged_report.exists():
+                os.replace(staged_report, final_output.with_suffix(".diagram-report.json"))
+            result = final_output
 
         print(f"فایل Word ساخته شد: {result}")
         if XML_INVALID_CHARACTERS_REPLACED:
@@ -12835,6 +12910,9 @@ def main() -> int:
         )
 
         return 1
+    finally:
+        if publication_stage is not None:
+            publication_stage.cleanup()
 
 
 if __name__ == "__main__":
