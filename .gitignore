@@ -14,5 +14,8 @@ outputs/
 .cache/
 *.docx
 *.pdf
+# Explicitly owner-authorized original reference outputs only
+!tests/fixtures/real/e1231-technical-proposal.docx
+!tests/fixtures/real/e1231-technical-proposal.pdf
 *.ttf
 *.otf
