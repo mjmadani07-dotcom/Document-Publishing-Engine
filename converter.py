@@ -3172,6 +3172,24 @@ INLINE_MATH_RE = re.compile(
 )
 
 
+def _protect_inline_latex(state, silent: bool) -> bool:
+    """Consume a complete inline math span before Markdown emphasis/escapes.
+
+    Keep it in the surrounding text token so existing BiDi and bracket handling
+    can render it as OMML. Backticks and escaped opening dollars are consumed by
+    their own Markdown rules; standalone display math uses the existing block path.
+    """
+    if state.src[state.pos] != "$":
+        return False
+    match = INLINE_MATH_RE.match(state.src, state.pos, state.posMax)
+    if match is None or "\n" in match.group(1):
+        return False
+    if not silent:
+        state.pending += match.group(0)
+    state.pos = match.end()
+    return True
+
+
 def _extract_inline_math_brackets(
     text: str,
     cursor: int,
@@ -10189,6 +10207,7 @@ def convert_markdown_to_docx(
     # بلوک‌های کد و فرمول‌های Inline دست‌نخورده باقی می‌مانند.
     markdown_text = isolate_display_math_blocks(markdown_text)
     markdown_text = normalize_markdown_ordered_lists(markdown_text)
+    md.inline.ruler.before("escape", "protect_inline_latex", _protect_inline_latex)
     tokens = md.parse(markdown_text)
     sanitize_markdown_tokens(tokens)
 
