@@ -66,12 +66,19 @@ $$x^2 + y^2 = z^2$$
         self.assertEqual(len(root.xpath(".//m:oMath", namespaces=NS)), 0)
         self.assertIn("Math integrity (pre-save): PASS (0 equations)", run.stdout)
 
-    def test_unprotected_table_pipe_fails_closed(self):
-        source = "# Test\n\n| Term | Note |\n|---|---|\n| $a|b$ | sample |\n"
+    def test_table_math_pipes_preserved(self):
+        source = r"""# Test
+
+| Term | Note |
+|---|---|
+| $\left|x\right|$ | absolute |
+| $\|v\|$ | norm |
+"""
         run, root = self.run_source(source)
-        self.assertNotEqual(run.returncode, 0, run.stdout)
-        self.assertIsNone(root)
-        self.assertIn("Math integrity", run.stderr)
+        self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
+        self.assertEqual(len(root.xpath(".//m:oMath", namespaces=NS)), 2)
+        self.assertIn("Math integrity (postprocess): PASS (2 equations)", run.stdout)
+        self.assertEqual(len(root.xpath(".//w:tbl/w:tr", namespaces=NS)), 3)
 
     def test_mutated_math_operator_detected(self):
         with tempfile.TemporaryDirectory() as tmp:
