@@ -19,13 +19,13 @@ class LayoutRegression(unittest.TestCase):
         return '| '+ ' | '.join('Column '+str(i) for i in range(8))+' |\n| '+' | '.join(['---']*8)+' |\n| '+' | '.join(body)+' |\n'
 
     def test_terminal_landscape_has_no_empty_portrait_section(self):
-        d=self.convert('# Report\n\nIntroductory paragraph.\n\n**Table 1 — Measurements**\n\n'+self.wide(['data']*8))
+        d=self.convert('# Report\n\n'+('Prior portrait content. '*60)+'\n\n## Measurements\n\n**Table 1 — Measurements**\n\n'+self.wide(['data']*8))
         self.assertEqual(len(d.sections),2)
         self.assertGreater(d.sections[-1].page_width,d.sections[-1].page_height)
         self.assertEqual(len(d.tables),1)
 
     def test_landscape_followed_by_text_restores_portrait(self):
-        d=self.convert('# Report\n\nIntroductory paragraph.\n\n**Table 1 — Measurements**\n\n'+self.wide(['data']*8)+'\n## Follow up\n\nAdditional text.\n')
+        d=self.convert('# Report\n\n'+('Prior portrait content. '*60)+'\n\n## Measurements\n\n**Table 1 — Measurements**\n\n'+self.wide(['data']*8)+'\n## Follow up\n\nAdditional text.\n')
         self.assertEqual(len(d.sections),3)
         self.assertLess(d.sections[-1].page_width,d.sections[-1].page_height)
         self.assertTrue(any('Additional text' in p.text for p in d.paragraphs))
