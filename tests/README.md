@@ -7,3 +7,5 @@ Run portable tests first; separately document Windows/Word COM and PDF visual ga
 ## Current portable regression candidate
 
 Run `python tests/run_regression.py --report output/regression.json` from repository root. Four group runs are available for short invocations; all expected test modules and required executables must be present. Skips are not accepted. The authorized E-1231 fixture is the explicit exception to private-document exclusion. See docs/release-verification.md and reports/integration-qa-initial.md. Long PDF QA and actual Windows/Word checks remain separate.
+
+The full graph group now includes optional SVG renderer integration regressions; install Inkscape and a compatible font such as Noto Sans Arabic for QA. The default converter does not require Inkscape. See docs/svg-diagrams.md.
