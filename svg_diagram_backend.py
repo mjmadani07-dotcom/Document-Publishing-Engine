@@ -243,6 +243,97 @@ def layout_svg(spec,font):
     return root,counts
 
 
+def audit_general_directions(root):
+    """Check emitted M/L/C paths and Graphviz normal arrow polygons independently.
+
+    Coordinates are SVG points. A small tolerance accommodates Graphviz rounding
+    and stroke clipping. This is not a full curve-intersection proof.
+    """
+    ns = {'s': SVG}
+    groups = root.findall('s:g', ns)
+    def number(value):
+        n = float(value)
+        if not math.isfinite(n):
+            raise ValueError('nonfinite general route geometry')
+        return n
+    def polygon(value):
+        return [tuple(map(number, p.split(','))) for p in value.split()]
+    def shape(group):
+        rect = group.find('s:rect', ns)
+        ellipse = group.find('s:ellipse', ns)
+        diamond = group.find('s:polygon', ns)
+        if rect is not None:
+            x,y,w,h = (number(rect.get(k)) for k in ('x','y','width','height'))
+            kind = 'rect'
+        elif ellipse is not None:
+            cx,cy,rx,ry = (number(ellipse.get(k)) for k in ('cx','cy','rx','ry'))
+            x,y,w,h = cx-rx,cy-ry,2*rx,2*ry
+            kind = 'ellipse'
+        elif diamond is not None:
+            xs,ys = zip(*polygon(diamond.get('points')))
+            x,y,w,h = min(xs),min(ys),max(xs)-min(xs),max(ys)-min(ys)
+            kind = 'diamond'
+        else:
+            raise ValueError('missing general route node shape')
+        if min(w,h) <= 0:
+            raise ValueError('invalid general route node dimensions')
+        return kind,x+w/2,y+h/2,w/2,h/2
+    def boundary(p, node):
+        kind,x,y,rx,ry = node
+        a,b = abs(p[0]-x)/rx,abs(p[1]-y)/ry
+        ratio = max(a,b) if kind == 'rect' else (math.hypot(a,b) if kind == 'ellipse' else a+b)
+        return (ratio-1)*min(rx,ry)
+    def read_path(value):
+        tokens = re.findall(r'[MLC]|[-+]?(?:\d+(?:\.\d*)?|\.\d+)', value or '')
+        if not value or re.sub(r'[\s,]', '', value) != ''.join(tokens) or len(tokens)<6 or tokens[0]!='M':
+            raise ValueError('invalid general direction path')
+        start = tuple(map(number,tokens[1:3])); prev=start; samples=[start]; i=3
+        tangent=None
+        while i<len(tokens):
+            cmd=tokens[i]; size={'L':2,'C':6}.get(cmd)
+            if size is None or i+size>=len(tokens):
+                raise ValueError('invalid general direction command')
+            coords=list(map(number,tokens[i+1:i+size+1])); points=[tuple(coords[j:j+2]) for j in range(0,size,2)]
+            end=points[-1]
+            for p in reversed([prev]+points[:-1]):
+                if math.dist(p,end)>.001:
+                    tangent=(end[0]-p[0],end[1]-p[1]);break
+            if cmd=='L':
+                samples.extend(tuple(prev[k]+(end[k]-prev[k])*t/16 for k in (0,1)) for t in range(1,17))
+            else:
+                a,b=points[:2]
+                for j in range(1,17):
+                    t=j/16;u=1-t
+                    samples.append(tuple(u**3*prev[k]+3*u*u*t*a[k]+3*u*t*t*b[k]+t**3*end[k] for k in (0,1)))
+            prev=end;i+=size+1
+        if tangent is None:
+            raise ValueError('zero-length general direction path')
+        return start,prev,tangent,samples
+    nodes={group.get('data-node'):shape(group) for group in groups if group.get('data-node')}
+    for group in groups:
+        src=group.get('data-source');dst=group.get('data-target')
+        if not src:continue
+        paths=group.findall('s:path',ns)
+        arrows=[a for a in group.findall('s:polygon',ns) if a.get('data-arrow')=='true']
+        if len(paths)!=1 or len(arrows)!=1:
+            raise ValueError('unsupported general route or arrow count')
+        start,end,tangent,samples=read_path(paths[0].get('d'))
+        vertices=polygon(arrows[0].get('points'))
+        if len(vertices)!=3:
+            raise ValueError('invalid general arrow polygon')
+        left,tip,right=vertices
+        base=tuple((a+b)/2 for a,b in zip(left,right)); dx,dy=tangent; length=math.hypot(dx,dy)
+        ux,uy=dx/length,dy/length
+        vx,vy=tip[0]-base[0],tip[1]-base[1]
+        if abs(boundary(start,nodes[src]))>2 or abs(boundary(tip,nodes[dst]))>2:
+            raise ValueError('general route endpoint differs from source or target')
+        if math.dist(base,end)>2 or vx*ux+vy*uy<2 or abs(vx*uy-vy*ux)>2 or math.dist(left,right)<1:
+            raise ValueError('general arrowhead direction or geometry differs')
+        for name,node in nodes.items():
+            if name not in (src,dst) and any(boundary(p,node)<-2 for p in samples):
+                raise ValueError('general route intersects unrelated node')
+
+
 def audit_svg_geometry(spec, root, path, mode):
     """Check emitted labels and geometry; human review of routed paths remains mandatory."""
     ns = {'s': SVG}
@@ -268,6 +359,8 @@ def audit_svg_geometry(spec, root, path, mode):
             raise ValueError('missing arrow geometry')
     if mode == 'compact_svg':
         audit_compact_directions(root)
+    else:
+        audit_general_directions(root)
     run = subprocess.run(['inkscape', str(path), '--query-all'], capture_output=True, text=True, encoding='utf-8', check=True, timeout=30)
     bounds = {s[0]: list(map(float, s[1:])) for line in run.stdout.splitlines() if len(s := line.split(',')) == 5}
     def box(ident):
