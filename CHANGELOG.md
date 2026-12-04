@@ -17,4 +17,5 @@
 - #18: populated wide table fit estimates, leading blank page prevention, repeatable 90-page QA.
 - #19: built-in profile parity, partial JSON overrides and envelope validation.
 - #20: nested configuration validation, optional flat YAML metadata, separate document type, CLI/Spyder precedence and four authoring templates with separate acceptance guidance. Legacy E-1231 output unchanged under identical configuration.
+- Integration candidate: pure Markdown preflight extraction, preserve native text/operatorname commands, cache fingerprint v3, 57 portable tests and repeated 90-page QA. See reports/integration-qa-initial.md.
 - All remain draft; earlier portable tests, complete visual review, Word/Windows and release gates required. See ROADMAP and reports.
