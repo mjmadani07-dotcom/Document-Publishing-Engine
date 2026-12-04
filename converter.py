@@ -513,6 +513,88 @@ def _find_latex_math_spans(text: str) -> list[tuple[int, int, str]]:
     return spans
 
 
+def _strict_math_source_spans(text: str) -> list[tuple[int, int, str]]:
+    """Check the documented dollar-delimiter contract independently of rendering.
+
+    Single-dollar math must stay on one line. Display math begins on its own
+    line. Unescaped literal currency must be written as USD or escaped. Code
+    blocks/spans are excluded by the existing source mask.
+    """
+    mask = _build_markdown_code_mask(text)
+    spans = []
+    start = None
+    delimiter = None
+    i = 0
+
+    def fail(offset, reason):
+        line, column = _offset_location(text, offset)
+        raise ValueError(f"Math source line {line}, column {column}: {reason}")
+
+    while i < len(text):
+        if start is not None and delimiter == "$" and text[i] == "\n":
+            fail(start, "unclosed inline math; use USD or escaped dollar for currency")
+        if mask[i]:
+            if start is not None:
+                fail(start, "math crosses a code boundary")
+            i += 1
+            continue
+        if text[i] != "$" or _is_escaped_at(text, i):
+            i += 1
+            continue
+        end = i + 1
+        while end < len(text) and text[end] == "$":
+            end += 1
+        token = text[i:end]
+        if len(token) > 2:
+            fail(i, "invalid dollar delimiter")
+        if start is None:
+            if token == "$$" and text[text.rfind("\n", 0, i)+1:i].strip():
+                fail(i, "display math must start on its own line")
+            start, delimiter = i, token
+        else:
+            if token != delimiter:
+                fail(i, "mismatched math delimiter")
+            if not text[start+len(delimiter):i].strip():
+                fail(start, "empty math expression")
+            spans.append((start, end, delimiter))
+            start = delimiter = None
+        i = end
+    if start is not None:
+        fail(start, "unclosed math delimiter; use USD or escaped dollar for currency")
+    return spans
+
+
+_MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+
+
+def _math_tree_signature(element):
+    """Compare math structure, attributes and text; ignore font/run styling."""
+    name = etree.QName(element)
+    if name.namespace != _MATH_NS or name.localname in {"rPr", "ctrlPr"}:
+        return None
+    attributes = tuple(sorted((etree.QName(k).localname, v) for k, v in element.attrib.items()
+                              if etree.QName(k).namespace == _MATH_NS))
+    children = tuple(v for child in element if (v := _math_tree_signature(child)) is not None)
+    return name.localname, attributes, element.text if name.localname == "t" else None, children
+
+
+def _verify_math_integrity(root, source: str, spans, work_dir: Path) -> int:
+    """Fail closed on lost, added, reordered or structurally changed equations."""
+    actual = list(root.iter(f"{{{_MATH_NS}}}oMath"))
+    if len(actual) != len(spans):
+        raise RuntimeError(f"Math integrity: source={len(spans)}, output={len(actual)}; publication blocked")
+    for index, ((start, end, delimiter), node) in enumerate(zip(spans, actual), 1):
+        line, column = _offset_location(source, start)
+        latex = source[start+len(delimiter):end-len(delimiter)]
+        try:
+            expected = _extract_omml_from_pandoc(latex, work_dir)
+        except Exception as exc:
+            raise RuntimeError(f"Math integrity: equation {index}, line {line}, column {column}: {exc}") from exc
+        if _math_tree_signature(expected) != _math_tree_signature(node):
+            raise RuntimeError(f"Math integrity: equation {index}, line {line}, column {column}: OMML differs from source; publication blocked")
+    return len(actual)
+
+
 def _offset_location(text: str, offset: int) -> tuple[int, int]:
     """شماره خط/ستون بر پایه LF؛ CR خراب‌شده به‌عنوان newline شمرده نمی‌شود."""
     line = text.count("\n", 0, offset) + 1
@@ -3167,7 +3249,7 @@ def add_formula(
 
 INLINE_MATH_RE = re.compile(
     # علامت دلار نباید بخشی از delimiter دو‌دلاری Display Math یا escape باشد.
-    r"(?<![$\\])\$(?!\$)(.+?)(?<![$\\])\$(?!\$)",
+    r"(?<![$\\])\$(?!\$)([^\n]+?)(?<![$\\])\$(?!\$)",
     re.DOTALL,
 )
 
@@ -3179,6 +3261,12 @@ def _protect_inline_latex(state, silent: bool) -> bool:
     can render it as OMML. Backticks and escaped opening dollars are consumed by
     their own Markdown rules; standalone display math uses the existing block path.
     """
+    # Keep a literal escaped dollar distinguishable until the text renderer.
+    if state.src.startswith(r"\$", state.pos) and state.pos + 2 <= state.posMax:
+        if not silent:
+            state.pending += r"\$"
+        state.pos += 2
+        return True
     if state.src[state.pos] != "$":
         return False
     match = INLINE_MATH_RE.match(state.src, state.pos, state.posMax)
@@ -10143,6 +10231,9 @@ def convert_markdown_to_docx(
     MATH_CONVERSION_REPORT.clear()
     MARKDOWN_MATH_WARNINGS.clear()
 
+    strict_math_source = markdown_text
+    strict_math_spans = _strict_math_source_spans(strict_math_source) if STRICT_MATH_MODE else []
+
     document_title, document_date = extract_document_metadata(markdown_text)
     heading_level_offset = 0
     document_metadata: dict[str, str] = {}
@@ -10481,6 +10572,11 @@ def convert_markdown_to_docx(
                 element.text = _strip_bidi_isolate_controls(element.text)
             if element.tail and any(ch in element.tail for ch in _BIDI_ISOLATE_CONTROLS):
                 element.tail = _strip_bidi_isolate_controls(element.tail)
+
+    if STRICT_MATH_MODE:
+        with tempfile.TemporaryDirectory(prefix="md2docx_math_integrity_") as verify_dir:
+            verified_count = _verify_math_integrity(doc.element, strict_math_source, strict_math_spans, Path(verify_dir))
+        _progress(f"Math integrity (pre-save): PASS ({verified_count} equations)")
 
     doc.save(output_path)
 
@@ -12589,7 +12685,9 @@ def main() -> int:
             input_path,
             repair_corrupted_latex_escapes=args.repair_corrupted_latex_escapes,
         )
-    except MarkdownPreflightError as exc:
+        if STRICT_MATH_MODE:
+            _strict_math_source_spans(markdown_source)
+    except (MarkdownPreflightError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
 
@@ -12721,7 +12819,7 @@ def main() -> int:
                 print(f"  [{index}] نوع: {kind} | فرمول: {item['latex']}")
                 print(f"      علت: {item['error']}")
         else:
-            print("وضعیت فرمول‌ها: همه فرمول‌های شناسایی‌شده با موفقیت به OMML تبدیل شدند.")
+            print(f"وضعیت فرمول‌ها: {stats['omml_equations']} معادله OMML در سند ثبت شده است.")
 
         _progress(f"زمان کل: {time.monotonic() - total_start:.2f} ثانیه")
         if word_failed:
