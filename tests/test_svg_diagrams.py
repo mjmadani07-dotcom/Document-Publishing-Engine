@@ -77,7 +77,7 @@ class SVGDiagrams(unittest.TestCase):
     def test_independent_mutation_rejected(self):
         spec=parse(MERGE);root=svg.svg_chain(spec,FONT);ns={'s':svg.SVG}
         edge=next(x for x in root.findall('s:g',ns) if x.get('data-source'))
-        edge.find('s:path',ns).attrib.pop('marker-end')
+        edge.remove(edge.find('s:polygon[@data-arrow="end"]',ns))
         with self.assertRaisesRegex(ValueError,'missing arrow'):
             svg.audit_svg_geometry(spec,root,Path('unused.svg'),'compact_svg')
         root=svg.svg_chain(spec,FONT)
@@ -85,6 +85,29 @@ class SVGDiagrams(unittest.TestCase):
         node.find('s:text',ns).text='wrong'
         with self.assertRaisesRegex(ValueError,'node identity'):
             svg.audit_svg_geometry(spec,root,Path('unused.svg'),'compact_svg')
+    def test_shortcut_direction_geometry(self):
+        spec=parse(MERGE);ns={'s':svg.SVG}
+        root=svg.svg_chain(spec,FONT)
+        edge=next(x for x in root.findall('s:g',ns) if x.get('data-source')=='b' and x.get('data-target')=='d')
+        self.assertIsNotNone(edge.find('s:polygon[@data-arrow="departure"]',ns))
+        self.assertIsNotNone(edge.find('s:polygon[@data-arrow="end"]',ns))
+        svg.audit_compact_directions(root)
+        path=edge.find('s:path',ns);points=svg.compact_path_points(path.get('d'))
+        rev=list(reversed(points))
+        path.set('d',f'M{rev[0][0]} {rev[0][1]}' + ''.join(f' H{b[0]}' if a[1]==b[1] else f' V{b[1]}' for a,b in zip(rev,rev[1:])))
+        with self.assertRaisesRegex(ValueError,'direction'):
+            svg.audit_compact_directions(root)
+
+    def test_reversed_arrowhead_rejected(self):
+        spec=parse(MERGE);ns={'s':svg.SVG};root=svg.svg_chain(spec,FONT)
+        edge=next(x for x in root.findall('s:g',ns) if x.get('data-source')=='b' and x.get('data-target')=='d')
+        arrow=edge.find('s:polygon[@data-arrow="end"]',ns)
+        points=[tuple(map(float,p.split(','))) for p in arrow.get('points').split()]
+        # Reflect the arrow around its tip; metadata and path unchanged.
+        tx,ty=points[0];arrow.set('points',' '.join(f'{2*tx-x},{2*ty-y}' for x,y in points))
+        with self.assertRaisesRegex(ValueError,'direction'):
+            svg.audit_compact_directions(root)
+
     def cli(self,base,source,output,strict=True):
         args=['converter.py',str(source),'--config',str(ROOT/'document_config.json'),'--profile','technical','--no-word-postprocess','--diagram-renderer','svg','--diagram-font',FONT,'--output',str(output)]
         return args+(['--strict-diagrams'] if strict else [])
