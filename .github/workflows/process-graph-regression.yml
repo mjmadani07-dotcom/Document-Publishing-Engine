@@ -34,8 +34,8 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install -r requirements.txt
-      - run: sudo apt-get update && sudo apt-get install -y pandoc graphviz fonts-dejavu-core fonts-noto-core
-      - run: python -m py_compile converter.py markdown_preflight.py document_settings.py graphviz_backend.py content_gate.py
+      - run: sudo apt-get update && sudo apt-get install -y pandoc graphviz inkscape fonts-dejavu-core fonts-noto-core
+      - run: python -m py_compile converter.py markdown_preflight.py document_settings.py graphviz_backend.py content_gate.py svg_diagram_backend.py diagram_gate.py
       - run: python tests/run_regression.py --report output/regression.json
       - if: always()
         uses: actions/upload-artifact@v4
