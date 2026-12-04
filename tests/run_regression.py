@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / 'tests'
 GROUPS = {
     'math': ('test_math_fidelity', 'test_math_gate', 'test_math_publication', 'test_math_text'),
-    'graph': ('test_process_graphviz',),
+    'graph': ('test_process_graphviz', 'test_svg_diagrams'),
     'content-layout': ('test_content_gate', 'test_header', 'test_layout', 'test_wide_table_fit'),
     'settings': ('test_profiles', 'test_document_settings', 'test_templates', 'test_preflight'),
 }
@@ -24,7 +24,7 @@ def main():
     args = parser.parse_args()
     names = tuple(n for group in GROUPS.values() for n in group) if args.group == 'all' else GROUPS[args.group]
     missing = [n for n in names if not (TESTS / (n + '.py')).is_file()]
-    binaries = ['pandoc'] + (['dot'] if args.group in ('all', 'graph') else [])
+    binaries = ['pandoc'] + (['dot', 'inkscape'] if args.group in ('all', 'graph') else [])
     missing += [n for n in binaries if not shutil.which(n)]
     if missing:
         print('Regression prerequisites missing: ' + ', '.join(missing), file=sys.stderr)
