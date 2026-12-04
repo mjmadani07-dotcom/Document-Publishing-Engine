@@ -27,3 +27,5 @@ Compare the generated visual pages, not only the count. Use the actual Word font
 - Record actual pass/fail/blocked evidence, not Linux substitutes. Any unresolved critical or visual acceptance failure blocks a stable release. The optional SVG backend is integrated; verify it in Word with strict diagram mode. Keep Graphviz as the default until visual acceptance is documented. No software installation or global Word setting change performed by the converter.
 
 See reports/integration-qa-initial.md and ROADMAP.md for current status.
+
+Technical data check: preserve literal date-like identifiers and ambiguous unqualified numeric tokens. Only explicit date fields or date cues are normalized. Include mixed-script digits and known unit examples in the Word postprocess verification. Inspect compact bypass departure and target direction against the actual DSL; check general-layout edges manually.

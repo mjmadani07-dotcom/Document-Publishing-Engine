@@ -50,7 +50,7 @@ def svg_chain(spec,font='Noto Sans Arabic'):
     H=Y-24+18
     root=ET.Element('{'+SVG+'}svg',{'width':str(W),'height':str(H),'viewBox':f'0 0 {W} {H}'})
     def add(parent,tag,**a):return ET.SubElement(parent,'{'+SVG+'}'+tag,{k.replace('_','-'):str(v) for k,v in a.items()})
-    add(root,'rect',width=W,height=H,fill='white'); defs=add(root,'defs');marker=add(defs,'marker',id='arrow',markerWidth=7,markerHeight=7,refX=6.4,refY=3.5,orient='auto',markerUnits='userSpaceOnUse'); add(marker,'path',d='M0 0 L7 3.5 L0 7Z',fill='#536C82')
+    add(root,'rect',width=W,height=H,fill='white')
     def label(parent,lines,x,y,size=19,weight='normal',prefix=''):
         for k,line in enumerate(lines):
             rtl=bool(re.search('[\u0600-\u06ff]',line)); t=add(parent,'text',id=prefix+str(k),x=x,y=y+(k-(len(lines)-1)/2)*23,font_family=font,font_size=size,font_weight=weight,text_anchor='middle',direction='rtl' if rtl else 'ltr',fill='#20354A');t.text=line
@@ -61,7 +61,14 @@ def svg_chain(spec,font='Noto Sans Arabic'):
             p=f'M{CX} {y+h} V{Y2}';lx,ly=CX+29,(y+h+Y2)/2+4
         else:
             rx=520+routes[id(e)]*96+34; p=f'M{x+w} {y+h/2} H{rx} V{Y2+H2/2} H{X+W2}';lx,ly=rx-23,y+h/2-9
-        add(group,'path',d=p,fill='none',stroke='#536C82',stroke_width=1.6,stroke_linejoin='round',marker_end='url(#arrow)')
+        add(group,'path',d=p,fill='none',stroke='#536C82',stroke_width=1.6,stroke_linejoin='round')
+        route=compact_path_points(p)
+        # Explicit polygons avoid marker auto-orientation ambiguity. The end
+        # arrow points into the target; a departure cue clarifies bypass flow.
+        add(group,'polygon',points=arrow_points(route[-2],route[-1]),fill='#536C82',data_arrow='end')
+        if len(route)>2:
+            mid=tuple((a+b)/2 for a,b in zip(route[0],route[1]))
+            add(group,'polygon',points=arrow_points(route[0],mid,inset=0),fill='#536C82',data_arrow='departure')
         if e['label']:
             add(group,'rect',x=lx-21,y=ly-16,width=42,height=21,rx=4,fill='white');label(group,[e['label']],lx,ly,15,prefix=eid+'-label-')
     for k,n in enumerate(order):
@@ -70,6 +77,68 @@ def svg_chain(spec,font='Noto Sans Arabic'):
         else:add(group,'rect',x=x,y=y,width=w,height=h,rx=h/2 if shape=='terminator' else 5,fill='#E7F2EC' if shape=='terminator' else '#F0F5F9',stroke='#67907B' if shape=='terminator' else '#90A8BC',stroke_width=1.4)
         label(group,textlines[n],CX,y+h/2+6,19,prefix=f'node-{k}-text-')
     return root
+
+def compact_path_points(value):
+    """Read the restricted absolute M/H/V path language emitted by svg_chain."""
+    tokens=re.findall(r'[MHV]|[-+]?(?:\d+(?:\.\d*)?|\.\d+)',value or '')
+    if not value or re.sub(r'[\s,]','',value)!=''.join(tokens) or len(tokens)<5 or tokens[0]!='M':
+        raise ValueError('invalid compact direction path')
+    x,y=map(float,tokens[1:3]);points=[(x,y)]
+    if (len(tokens)-3)%2:raise ValueError('invalid compact direction path')
+    for cmd,n in zip(tokens[3::2],tokens[4::2]):
+        if cmd=='H':x=float(n)
+        elif cmd=='V':y=float(n)
+        else:raise ValueError('invalid compact direction path command')
+        if points[-1]==(x,y):raise ValueError('zero-length direction segment')
+        points.append((x,y))
+    return points
+
+
+def arrow_points(start,end,inset=1.5):
+    dx,dy=end[0]-start[0],end[1]-start[1];length=math.hypot(dx,dy)
+    if length<12:raise ValueError('direction segment too short for arrow')
+    ux,uy=dx/length,dy/length;tx,ty=end[0]-inset*ux,end[1]-inset*uy
+    bx,by=tx-9*ux,ty-9*uy
+    return ' '.join(f'{x:.3f},{y:.3f}' for x,y in [(tx,ty),(bx-4*uy,by+4*ux),(bx+4*uy,by-4*ux)])
+
+
+def audit_compact_directions(root):
+    """Verify actual route endpoints and arrowhead orientation, not metadata alone."""
+    ns={'s':SVG};groups=root.findall('s:g',ns)
+    def anchors(group):
+        shape=group.find('s:rect',ns)
+        if shape is not None:
+            x,y,w,h=(float(shape.get(k)) for k in ('x','y','width','height'))
+        else:
+            shape=group.find('s:polygon',ns)
+            if shape is None:raise ValueError('missing direction node shape')
+            points=[tuple(map(float,p.split(','))) for p in shape.get('points').split()]
+            xs,ys=zip(*points);x,y=min(xs),min(ys);w,h=max(xs)-x,max(ys)-y
+        return {'top':(x+w/2,y),'bottom':(x+w/2,y+h),'right':(x+w,y+h/2)}
+    nodes={g.get('data-node'):anchors(g) for g in groups if g.get('data-node')}
+    near=lambda a,b:math.dist(a,b)<.01
+    for group in groups:
+        if not group.get('data-source'):continue
+        path=group.find('s:path',ns)
+        if path is None:raise ValueError('missing direction path')
+        route=compact_path_points(path.get('d'));src=nodes[group.get('data-source')];dst=nodes[group.get('data-target')]
+        if len(route)==2:
+            valid=near(route[0],src['bottom']) and near(route[-1],dst['top']) and route[-1][1]>route[0][1]
+        elif len(route)==4:
+            valid=near(route[0],src['right']) and near(route[-1],dst['right']) and route[1][0]>max(route[0][0],route[-1][0]) and route[2][1]>route[1][1]
+        else:valid=False
+        if not valid:raise ValueError('compact path direction or endpoint differs')
+        expected={'end':(route[-2],route[-1],1.5)}
+        if len(route)>2:expected['departure']=(route[0],tuple((a+b)/2 for a,b in zip(route[0],route[1])),0)
+        arrows=[a for a in group.findall('s:polygon',ns) if a.get('data-arrow')]
+        if Counter(a.get('data-arrow') for a in arrows)!=Counter(expected.keys()):raise ValueError('missing arrow geometry or extra direction cue')
+        for arrow in arrows:
+            start,end,inset=expected[arrow.get('data-arrow')];dx,dy=end[0]-start[0],end[1]-start[1];length=math.hypot(dx,dy);ux,uy=dx/length,dy/length
+            tip,left,right=[tuple(map(float,p.split(','))) for p in arrow.get('points').split()]
+            base=((left[0]+right[0])/2,(left[1]+right[1])/2)
+            if not near(tip,(end[0]-inset*ux,end[1]-inset*uy)) or (tip[0]-base[0])*ux+(tip[1]-base[1])*uy<8.9 or abs((tip[0]-base[0])*uy-(tip[1]-base[1])*ux)>.01 or math.dist(left,right)<7.9:
+                raise ValueError('arrowhead direction or geometry differs')
+
 
 TYPES = {'process_flow', 'organization_chart', 'hierarchy', 'conceptual_model'}
 COLORS = {'decision': ('#FFF5DB','#B19254'), 'terminator': ('#E7F2EC','#67907B')}
@@ -195,11 +264,10 @@ def audit_svg_geometry(spec, root, path, mode):
         paths = x.findall('s:path', ns)
         if not paths or not all(p.get('d') for p in paths):
             raise ValueError('missing edge path')
-        if mode == 'compact_svg':
-            if not any(p.get('marker-end') == 'url(#arrow)' for p in paths):
-                raise ValueError('missing arrow marker')
-        elif not any(p.get('data-arrow') == 'true' for p in x.findall('s:polygon', ns)):
+        if mode != 'compact_svg' and not any(p.get('data-arrow') == 'true' for p in x.findall('s:polygon', ns)):
             raise ValueError('missing arrow geometry')
+    if mode == 'compact_svg':
+        audit_compact_directions(root)
     run = subprocess.run(['inkscape', str(path), '--query-all'], capture_output=True, text=True, encoding='utf-8', check=True, timeout=30)
     bounds = {s[0]: list(map(float, s[1:])) for line in run.stdout.splitlines() if len(s := line.split(',')) == 5}
     def box(ident):

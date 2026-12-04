@@ -982,13 +982,13 @@ def _is_digit_char(char: str) -> bool:
 
 
 _DATE_TOKEN_RE = re.compile(
-    r"(?<![0-9۰-۹٠-٩])"
+    r"(?<![\w/\-])"
     r"(?P<first>[0-9۰-۹٠-٩]{1,4})"
     r"(?P<sep>[/\-])"
     r"(?P<second>[0-9۰-۹٠-٩]{1,2})"
     r"(?P=sep)"
     r"(?P<third>[0-9۰-۹٠-٩]{1,4})"
-    r"(?![0-9۰-۹٠-٩])"
+    r"(?![\w/\-])"
 )
 
 
@@ -996,7 +996,7 @@ def _digits_to_int(value: str) -> int:
     return int(value.translate(PERSIAN_DIGITS))
 
 
-def normalize_persian_date_order(text: str) -> str:
+def normalize_persian_date_order(text: str, *, explicit_only: bool = False) -> str:
     """تاریخ‌های روز/ماه/سال را به سال/ماه/روز تبدیل می‌کند.
 
     ترتیب خروجی برای متن فارسی به‌صورت صریح YYYY/MM/DD است. این تابع
@@ -1015,7 +1015,9 @@ def normalize_persian_date_order(text: str) -> str:
         third_num = _digits_to_int(third)
 
         # فقط وقتی مؤلفه سال به‌وضوح قابل تشخیص است جابه‌جایی انجام می‌شود.
-        if 1000 <= third_num <= 9999 and first_num < 1000:
+        if explicit_only and not re.search(r"(?:\bتاریخ|\bdate)\s*[:：]?\s*$", text[:match.start()], re.I):
+            return match.group(0)
+        if 1000 <= third_num <= 9999 and 1 <= first_num <= 31 and 1 <= _digits_to_int(second) <= 12:
             return separator.join((third, second, first))
         return match.group(0)
 
@@ -1118,8 +1120,9 @@ def normalize_persian_punctuation_and_spacing(text: str, default_direction: str 
 
     persian = r"[\u0600-\u06FF]"
     latin = r"[A-Za-z0-9]"
-    text = re.sub(rf"(?<={persian})(?={latin})", " ", text)
-    text = re.sub(rf"(?<={latin})(?={persian})", " ", text)
+    boundary = re.compile(rf"(?<={persian})(?={latin})|(?<={latin})(?={persian})")
+    original = text
+    text = boundary.sub(lambda m: "" if _is_digit_char(original[m.start()-1]) and _is_digit_char(original[m.start()]) else " ", original)
     text = re.sub(rf"(?<=\))(?={persian})", " ", text)
     text = re.sub(rf"(?<={persian})(?=\()", " ", text)
     text = re.sub(r" {2,}", " ", text)
@@ -1295,7 +1298,7 @@ def split_bidi_runs(
 
     # یک گروه عددیِ دارای جداکننده نباید به‌علت تفاوت شکل رقم‌ها چند Run شود.
     # جهت کل گروه از نخستین رقم گرفته می‌شود؛ ASCII معمولاً LTR و فارسی/عربی RTL است.
-    numeric_group = re.compile(r"[0-9۰-۹٠-٩]+(?:[,،٬.٫:/][0-9۰-۹٠-٩]+)+")
+    numeric_group = re.compile(r"[0-9۰-۹٠-٩]+(?:[,،٬.٫:/][0-9۰-۹٠-٩]+)*")
     for match in numeric_group.finditer(text):
         number_direction = _strong_direction(text[match.start()]) or default_direction
         for pos in range(match.start(), match.end()):
@@ -1505,7 +1508,7 @@ def normalize_mixed_text(text: str, default_direction: str = "rtl") -> str:
     """پیش‌پردازش واحد متن برای همه Rendererهای متن عادی و نمودارهای متنی."""
     text = _strip_bidi_isolate_controls(sanitize_xml_compatible_text(text))
     text = normalize_persian_parentheses(text)
-    text = normalize_persian_date_order(text)
+    text = normalize_persian_date_order(text, explicit_only=True)
     effective_direction = "rtl" if re.search(r"[\u0600-\u06FF]", text) else default_direction
     text = normalize_persian_punctuation_and_spacing(text, effective_direction)
     text = _normalize_numeric_separator_spacing(text)
@@ -10611,7 +10614,7 @@ def _word_add_bidi_boundary_spaces(paragraph_range, paragraph_text: str) -> int:
 
         # مرز مستقیم نویسه‌های فارسی و لاتین/عدد
         da, db = _strong_direction(a), _strong_direction(b)
-        if wordish(a) and wordish(b) and da and db and da != db:
+        if wordish(a) and wordish(b) and da and db and da != db and not (_is_digit_char(a) and _is_digit_char(b)):
             positions.add(i + 1)
             continue
 
