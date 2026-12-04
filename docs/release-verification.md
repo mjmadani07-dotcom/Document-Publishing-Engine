@@ -29,3 +29,5 @@ Compare the generated visual pages, not only the count. Use the actual Word font
 See reports/integration-qa-initial.md and ROADMAP.md for current status.
 
 Technical data check: preserve literal date-like identifiers and ambiguous unqualified numeric tokens. Only explicit date fields or date cues are normalized. Include mixed-script digits and known unit examples in the Word postprocess verification. Inspect compact bypass departure and target direction against the actual DSL; check general-layout edges manually.
+
+Before changing production page fields, use the synthetic mixed-orientation diagnostic and manual Word procedure in docs/word-numbering-qa.md. A 6-to-7 page edit and refresh must preserve native fields and technical controls, with exact Persian page/total numbers and TOC after Word export. LibreOffice numeric continuity passed but Persian digit extraction failed; do not treat this as Word acceptance.

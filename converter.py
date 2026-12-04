@@ -10692,7 +10692,7 @@ def _word_refresh_non_english_spaces(paragraph_range, paragraph_text: str, marke
 def _persian_sentence_final_period_positions(paragraph_text: str) -> list[int]:
     """نقطه ASCII انتهای جمله فارسی را پیدا می‌کند، نه نقطه اعشار یا داخل شناسه‌ها."""
     visible = paragraph_text.rstrip("\r\x07")
-    if not any(_strong_direction(ch) == "rtl" for ch in visible):
+    if not any(ch.isalpha() and _strong_direction(ch) == "rtl" for ch in visible):
         return []
 
     closing = set(')]}»”’"\'')
@@ -10757,7 +10757,7 @@ def _word_convert_persian_commas(paragraph_range, paragraph_text: str) -> int:
     positions = []
 
     for i, ch in enumerate(visible):
-        if ch != ",":
+        if ch != "," or _is_numeric_separator_at(visible, i):
             continue
         left_dir = _nearest_bidi_direction(visible, i, -1)
         right_dir = _nearest_bidi_direction(visible, i, 1)
@@ -10895,7 +10895,6 @@ def _patch_docx_persian_sentence_periods(path: Path) -> int:
         "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069",
         "\ufeff", "\u00ad",
     }
-    closers = set(")]}»”’")
 
     fd, temp_name = tempfile.mkstemp(
         prefix=f"{path.stem}_rtlperiod_",
@@ -10936,29 +10935,16 @@ def _patch_docx_persian_sentence_periods(path: Path) -> int:
                         if not re.search(r"[\u0600-\u06FF]", full_text):
                             continue
 
-                        # انتهای منطقی پاراگراف را از کنترل‌های نامرئی و فاصله پاک می‌کنیم.
+                        # Apply the same sentence test as the COM pass, and leave fields alone.
+                        if any(next(paragraph.iter(q(tag)), None) is not None for tag in ("fldSimple", "fldChar", "instrText")):
+                            continue
                         end = len(full_text)
-                        while end > 0 and (
-                            full_text[end - 1].isspace()
-                            or full_text[end - 1] in trailing_ignorable
-                            or full_text[end - 1] in closers
-                        ):
+                        while end > 0 and full_text[end - 1] in trailing_ignorable:
                             end -= 1
-
-                        if end == 0 or full_text[end - 1] != ".":
+                        positions = _persian_sentence_final_period_positions(full_text[:end])
+                        if not positions:
                             continue
-
-                        period_index = end - 1
-
-                        # نقطه در متن نهایی پاراگراف است؛ نقطه اعشاری بین دو رقم
-                        # در این موقعیت قرار نمی‌گیرد، اما برای اطمینان بررسی می‌شود.
-                        if (
-                            period_index > 0
-                            and period_index + 1 < len(full_text)
-                            and full_text[period_index - 1].isdigit()
-                            and full_text[period_index + 1].isdigit()
-                        ):
-                            continue
+                        period_index = positions[-1]
 
                         cumulative = 0
                         target_node = None
