@@ -7,3 +7,13 @@
 - Imported unchanged guideline v3.0, configuration schema v1 and SOP/technical report templates.
 - Known math, graph, leakage, numbering and layout issues remain open; no stable release asserted.
 - See docs/baseline.md for provenance and docs/quality-gates.md for acceptance rules.
+
+## Unreleased — draft candidates (not a stable release)
+
+- #13: inline math protection, strict structural and serialized OMML verification.
+- #14: audited Graphviz process flow and experimental SVG designs; visual selection pending.
+- #15: Markdown guideline 3.1 and separate heuristic content screening.
+- #16–#17: adaptive tables, page transitions, compact branding; Persian dynamic digits remain unresolved.
+- #18: populated wide table fit estimates, leading blank page prevention, repeatable 90-page QA.
+- #19: built-in profile parity, partial JSON overrides and envelope validation.
+- All remain draft; earlier portable tests, complete visual review, Word/Windows and release gates required. See ROADMAP and reports.
