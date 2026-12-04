@@ -40,6 +40,7 @@ from markdown_it import MarkdownIt
 from PIL import Image, ImageDraw
 from lxml import etree
 import copy as pycopy
+from document_settings import (unique_json_pairs, validate_config, validate_effective_profile, split_front_matter)
 
 
 # =============================================================================
@@ -492,12 +493,13 @@ def set_document_profile(profile: str | None = None, config_path: str | Path | N
     raw_config: dict[str, Any] = {}
     if config_file.exists():
         try:
-            raw_config = json.loads(config_file.read_text(encoding="utf-8"))
+            raw_config = json.loads(config_file.read_text(encoding="utf-8"), object_pairs_hook=unique_json_pairs)
         except Exception as exc:
             raise ValueError(f"خواندن فایل پیکربندی ناموفق بود: {config_file} | {exc}") from exc
     elif config_path is not None:
         raise FileNotFoundError(f"فایل پیکربندی پیدا نشد: {config_file}")
 
+    validate_config(raw_config)
     if not isinstance(raw_config, dict):
         raise ValueError("پیکربندی باید یک شیء JSON باشد.")
     if "config_version" in raw_config and (type(raw_config["config_version"]) is not int or raw_config["config_version"] != 1):
@@ -538,6 +540,7 @@ def set_document_profile(profile: str | None = None, config_path: str | Path | N
         "heading_styles": {},
     }
     settings = _deep_merge(_deep_merge(defaults, BUILTIN_PROFILE_SETTINGS[selected]), selected_settings)
+    validate_effective_profile(settings)
 
     renderer_style = str(settings.get("renderer_style", "standard")).lower()
     if renderer_style not in {"standard", "tender"}:
@@ -2505,7 +2508,7 @@ def build_header(
     lead.paragraph_format.line_spacing = Pt(1)
     contractor = _validated_header_logo(LOGO_Contractor)
     employer = _validated_header_logo(LOGO_Employer)
-    title = full_header_title(str(DOCUMENT_SETTINGS.get("header", {}).get("short_title") or document_title))
+    title = full_header_title(str(CURRENT_DOCUMENT_METADATA.get("short_title") or DOCUMENT_SETTINGS.get("header", {}).get("short_title") or document_title))
     items = ([('logo', contractor)] if contractor else []) + [('title', title)] + ([('logo', employer)] if employer else [])
     width = section.page_width.inches-section.left_margin.inches-section.right_margin.inches
     logo_width = min(.98, width * .18)
@@ -2780,6 +2783,45 @@ def _extract_initial_metadata_block(
     while remove_indices and max(remove_indices) < len(lines) and not lines[max(remove_indices)].strip():
         remove_indices.remove(max(remove_indices))
     return metadata, remove_indices
+
+
+def prepare_document_source(source: str) -> tuple[str, dict[str, str]]:
+    """Normalize optional structured metadata to the existing identity block.
+
+    Never silently replace a conflicting visible title or legacy identity value.
+    Legacy sources are returned byte-for-byte unchanged.
+    """
+    structured, body = split_front_matter(source)
+    if not structured:
+        return source, {}
+    title, index = _find_initial_document_title(body.splitlines())
+    if "title" in structured:
+        if index is not None and title != structured["title"]:
+            raise ValueError("front matter.title conflicts with first H1")
+        if index is None:
+            body = "# " + structured["title"] + "\n\n" + body
+    lines = body.splitlines(keepends=True)
+    _, index = _find_initial_document_title(lines)
+    labels = {"code": "کد سند", "revision": "ویرایش", "date": "تاریخ", "owner": "واحد متولی", "employer": "کارفرما", "contractor": "پیمانکار"}
+    legacy, _ = _extract_initial_metadata_block(lines, index)
+    additions = []
+    for key, label in labels.items():
+        if key not in structured:
+            continue
+        value = structured[key]
+        if key in legacy and legacy[key] != value:
+            raise ValueError(f"front matter.{key} conflicts with visible identity block")
+        if key not in legacy:
+            line = f"**{label}:** {value}"
+            if _extract_metadata_fields_from_line(line) != {key: value}:
+                raise ValueError(f"front matter.{key}: value cannot be represented losslessly in identity block")
+            additions.append(line + "  \n")
+    if additions:
+        if index is None:
+            raise ValueError("front matter: title or first H1 is required for visible identity fields")
+        lines[index+1:index+1] = ["\n", *additions, "\n"]
+        body = "".join(lines)
+    return body, structured
 
 
 def extract_document_metadata(markdown_text: str) -> tuple[str, str]:
@@ -10529,6 +10571,7 @@ def convert_markdown_to_docx(
     MATH_CONVERSION_REPORT.clear()
     MARKDOWN_MATH_WARNINGS.clear()
 
+    markdown_text, structured_metadata = prepare_document_source(markdown_text)
     strict_math_source = markdown_text
     strict_math_spans = _strict_math_source_spans(strict_math_source) if STRICT_MATH_MODE else []
 
@@ -10539,7 +10582,7 @@ def convert_markdown_to_docx(
     _, title_index = _find_initial_document_title(source_lines)
     document_metadata, _ = _extract_initial_metadata_block(source_lines, title_index)
 
-    if ACTIVE_DOCUMENT_PROFILE == "tender":
+    if COVER_ENABLED and TOC_ENABLED:
         document_title, document_metadata, markdown_text, heading_level_offset = (
             extract_tender_front_matter(markdown_text)
         )
@@ -10547,7 +10590,7 @@ def convert_markdown_to_docx(
         document_date = normalize_persian_date_order(document_date)
 
     global CURRENT_DOCUMENT_METADATA
-    CURRENT_DOCUMENT_METADATA = dict(document_metadata)
+    CURRENT_DOCUMENT_METADATA = {**document_metadata, **structured_metadata}
 
     doc = Document()
     configure_document(doc)
@@ -10577,6 +10620,10 @@ def convert_markdown_to_docx(
     doc.core_properties.subject = DOCUMENT_SUBJECT or ""
     doc.core_properties.author = DOCUMENT_AUTHOR or ""
     doc.core_properties.keywords = f"Markdown-to-Word; Profile={ACTIVE_PROFILE_NAME}; Engine=12.2.3"
+    if structured_metadata.get("document_type"):
+        doc.core_properties.keywords += "; DocumentType=" + structured_metadata["document_type"]
+    if structured_metadata.get("language"):
+        doc.core_properties.language = structured_metadata["language"]
 
     if (COVER_ENABLED and TOC_ENABLED and document_title
             and document_title != "بدون عنوان"):
@@ -12893,6 +12940,7 @@ def main() -> int:
     parser.add_argument("--content-context", choices=("audience", "technical-documentation"), default="audience",
                         help="نوع بافت کنترل محتوا؛ technical-documentation فقط برای سندی که واقعاً درباره تولید سند است.")
     args = parser.parse_args()
+    spyder_input = not args.input
     mode = args.processing_mode or SPYDER_PROCESSING_MODE
     if mode not in {"fast", "balanced", "publication"}:
         parser.error("Invalid processing mode")
@@ -12963,7 +13011,7 @@ def main() -> int:
     # مقادیر تنظیم‌شده در ابتدای فایل فقط وقتی استفاده می‌شوند که CLI مقدار صریح نداده باشد.
     if args.output is None and SPYDER_OUTPUT_DOCX_PATH:
         args.output = SPYDER_OUTPUT_DOCX_PATH
-    if args.profile is None and SPYDER_PROFILE:
+    if args.profile is None and spyder_input and SPYDER_PROFILE:
         args.profile = SPYDER_PROFILE
     if args.config is None and SPYDER_CONFIG_PATH:
         args.config = SPYDER_CONFIG_PATH
@@ -13000,8 +13048,9 @@ def main() -> int:
             input_path,
             repair_corrupted_latex_escapes=args.repair_corrupted_latex_escapes,
         )
+        prepared_source, structured_metadata = prepare_document_source(markdown_source)
         if STRICT_MATH_MODE:
-            _strict_math_source_spans(markdown_source)
+            _strict_math_source_spans(prepared_source)
     except (MarkdownPreflightError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -13012,6 +13061,8 @@ def main() -> int:
         content_report_path = output_path.with_suffix(".content-qa.json")
         try:
             content_findings = content_gate.inspect_markdown(markdown_source, args.content_context)
+            for key, value in structured_metadata.items():
+                content_findings += content_gate.inspect_text(value, f"front matter.{key}", args.content_context)
             content_status = "BLOCKED" if content_gate.blocked(content_findings) else ("REVIEW_REQUIRED" if content_findings else "SCREEN_PASS")
             content_gate.write_report(content_report_path, content_findings, [], args.content_context, "source", content_status)
         except Exception as exc:
