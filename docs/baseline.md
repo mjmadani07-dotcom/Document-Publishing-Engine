@@ -22,4 +22,4 @@ The prior DocForge 0.9.4 candidate contract identified a different converter blo
 - Uniform column widths, column-count-driven landscape, trailing empty portrait section and empty logo rows need improvement.
 - Header/footer spacing, mixed RTL/LTR typography, document metadata and profile behavior require tests.
 
-Real industrial source and output are deliberately excluded from this public repository. Use private fixtures locally only with permission. The reviewed sample is evidence of defects, not a golden output. Dependencies and Windows/Word render verification are pending #1/#12.
+The owner-authorized E-1231 source is now in tests/fixtures/real/; original binary references are pending upload. Other industrial sources and outputs remain excluded unless individually cleared. Use private fixtures locally only with permission. The reviewed sample is evidence of defects, not a golden output. Dependencies and Windows/Word render verification are pending #1/#12.
