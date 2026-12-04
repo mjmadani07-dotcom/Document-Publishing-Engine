@@ -1,0 +1,27 @@
+name: Math regression
+
+on:
+  pull_request:
+    paths:
+      - 'converter.py'
+      - 'document_config.json'
+      - 'tests/**'
+      - 'requirements.txt'
+      - '.github/workflows/math-regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  structural-math:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y pandoc
+      - run: python -m py_compile converter.py
+      - run: python -m unittest discover -s tests -p 'test_math*.py' -v
