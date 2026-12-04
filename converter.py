@@ -3527,73 +3527,24 @@ def _prepare_previous_content_for_next_block(doc, max_chars: int = 1200) -> bool
     باشد، همه متن‌های بین Heading و نمودار نیز به زنجیره keepNext افزوده می‌شوند؛
     در نتیجه هنگام انتقال نمودار، عنوان و توضیح مقدماتی روی صفحه قبل置 نمی‌مانند.
     """
-    body = doc._element.body
-    children = list(body)
-    if not children:
-        return False
-
-    last_content_index = None
-    for idx in range(len(children) - 1, -1, -1):
-        node = children[idx]
-        if node.tag == qn("w:tbl"):
-            break
-        if node.tag != qn("w:p"):
+    children = list(doc._element.body)
+    for node in reversed(children):
+        if node.tag == qn("w:sectPr"):
             continue
-        p_pr = node.find(qn("w:pPr"))
-        if p_pr is not None and p_pr.find(qn("w:sectPr")) is not None:
-            break
-        if _xml_paragraph_text(node).strip():
-            last_content_index = idx
-            break
-    if last_content_index is None:
-        return False
-
-    start_index = last_content_index
-    total_chars = 0
-    content_count = 0
-    heading_index = None
-    physical_count = 0
-
-    for idx in range(last_content_index, -1, -1):
-        node = children[idx]
-        if node.tag != qn("w:p"):
-            break
-        p_pr = node.find(qn("w:pPr"))
-        if p_pr is not None and p_pr.find(qn("w:sectPr")) is not None:
-            break
-        physical_count += 1
-        if physical_count > 14:
+        if node.tag != qn("w:p") or node.xpath("./w:pPr/w:sectPr|.//w:drawing|.//m:oMath|.//w:br[@w:type='page']"):
             break
         text = _xml_paragraph_text(node).strip()
-        if text:
-            if len(text) > max_chars:
-                break
-            content_count += 1
-            total_chars += len(text)
-            if content_count > 4 or total_chars > max_chars:
-                break
-            if _is_heading_paragraph_xml(node):
-                heading_index = idx
-                break
-            # اگر Heading پیدا نشد، فقط دو پاراگراف کوتاه انتهایی مجازند.
-            if heading_index is None and content_count > 2:
-                break
-        start_index = idx
-
-    if heading_index is not None:
-        start_index = heading_index
-    else:
-        # تنها پاراگراف‌های کوتاه نزدیک نمودار را نگه می‌داریم، نه متن طولانی قبل‌تر.
-        nonempty = [idx for idx in range(start_index, last_content_index + 1)
-                    if children[idx].tag == qn("w:p") and _xml_paragraph_text(children[idx]).strip()]
-        if len(nonempty) > 2:
-            start_index = nonempty[-2]
-
-    for node in children[start_index:last_content_index + 1]:
-        if node.tag == qn("w:p"):
+        if not text:
+            continue
+        # A heading already has native keepNext. Bind explicit captions, not an
+        # arbitrary introductory or list paragraph to a potentially tall block.
+        if _is_heading_paragraph_xml(node) or _is_table_caption_paragraph_xml(node):
             _set_paragraph_xml_flag(node, "w:keepLines", True)
             _set_paragraph_xml_flag(node, "w:keepNext", True)
-    return True
+            return True
+        break
+    return False
+
 
 def _is_table_caption_paragraph_xml(p_element) -> bool:
     """تشخیص عنوان/کپشن صریح جدول در پاراگرافی که بلافاصله پیش از جدول آمده است."""
@@ -3617,101 +3568,37 @@ def _prepare_previous_content_for_table(doc, max_headings: int = 5) -> list:
     پیدا می‌کند و از عبور از پاراگراف بلند، جدول قبلی یا Section Break خودداری
     می‌کند.
     """
-    body = doc._element.body
-    children = list(body)
-    last_idx = None
-
-    for idx in range(len(children) - 1, -1, -1):
-        node = children[idx]
-        if node.tag == qn("w:tbl"):
-            break
-        if node.tag != qn("w:p"):
+    # Keep only adjacent explicit captions/headings. Do not bind list items,
+    # prior images, explanatory prose or unrelated blank spacers to the table.
+    selected = []
+    for node in reversed(list(doc._element.body)):
+        if node.tag == qn("w:sectPr"):
             continue
-        p_pr = node.find(qn("w:pPr"))
-        if p_pr is not None and p_pr.find(qn("w:sectPr")) is not None:
+        if node.tag != qn("w:p") or node.xpath("./w:pPr/w:sectPr|.//w:drawing|.//m:oMath|.//w:br[@w:type='page']"):
             break
-        if _xml_paragraph_text(node).strip():
-            last_idx = idx
+        if not _xml_paragraph_text(node).strip():
             break
-
-    if last_idx is None:
-        return []
-
-    caption_re = re.compile(
-        r"^\s*(?:جدول|table|شکل|نمودار|تصویر|figure|chart)\s*"
-        r"(?:شماره\s*)?[0-9۰-۹٠-٩]+(?:[.٫-][0-9۰-۹٠-٩]+)*\s*[:：.)-]?",
-        re.IGNORECASE,
-    )
-
-    # از انتهای متن به عقب: حداکثر دو پاراگراف کوتاه توضیحی/کپشن و حداکثر
-    # max_headings عنوان در یک زنجیره محدود بررسی می‌شوند.
-    selected: list = []
-    blank_nodes: list = []
-    heading_count = 0
-    short_text_count = 0
-    total_chars = 0
-    found_anchor = False
-    physical_count = 0
-
-    for idx in range(last_idx, -1, -1):
-        node = children[idx]
-        if node.tag != qn("w:p"):
+        if not (_is_heading_paragraph_xml(node) or _is_table_caption_paragraph_xml(node)):
             break
-        p_pr = node.find(qn("w:pPr"))
-        if p_pr is not None and p_pr.find(qn("w:sectPr")) is not None:
+        selected.append(node)
+        if len(selected) >= max_headings:
             break
-        physical_count += 1
-        if physical_count > 14:
-            break
-
-        text = _xml_paragraph_text(node).strip()
-        if not text:
-            if len(blank_nodes) < 2:
-                blank_nodes.append(node)
-                continue
-            break
-
-        is_heading = _is_heading_paragraph_xml(node)
-        is_caption = bool(caption_re.match(text))
-        if is_heading or is_caption:
-            if is_heading:
-                heading_count += 1
-                if heading_count > max_headings:
-                    break
-            found_anchor = True
-            selected.append(node)
-            selected.extend(blank_nodes)
-            blank_nodes = []
-            total_chars += len(text)
-            if total_chars > 2200:
-                break
-            short_text_count = 0
-            continue
-
-        # متن توضیحی کوتاه را فقط در مجاورت یک زنجیره عنوان/کپشن می‌پذیریم.
-        # در زمان پیمایش معکوس ممکن است هنوز به Heading نرسیده باشیم؛ دو مورد
-        # موقت نگه داشته می‌شود و فقط در صورت یافتن Anchor نهایی خواهند شد.
-        if len(text) <= 520 and short_text_count < 2:
-            selected.append(node)
-            selected.extend(blank_nodes)
-            blank_nodes = []
-            short_text_count += 1
-            total_chars += len(text)
-            if total_chars > 2200:
-                break
-            continue
-        break
-
-    if not found_anchor:
-        return []
-
-    selected = sorted(set(selected), key=lambda element: children.index(element))
-    # اگر در ابتدای زنجیره متن کوتاه بی‌ارتباطی قرار گرفته باشد، سقف تعداد و طول
-    # اجازه نمی‌دهد زنجیره به عقبِ سند گسترش پیدا کند.
+    # Attach a single short introduction only when bounded by a real heading
+    # and an explicit table caption; stop at unrelated paragraphs and lists.
+    if selected and _is_table_caption_paragraph_xml(selected[0]):
+        children = list(doc._element.body)
+        idx = children.index(selected[-1])
+        if idx >= 2:
+            intro, heading = children[idx-1], children[idx-2]
+            if (intro.tag == heading.tag == qn("w:p")
+                    and 0 < len(_xml_paragraph_text(intro).strip()) <= 280
+                    and not intro.xpath("./w:pPr/w:numPr|./w:pPr/w:sectPr|.//w:drawing|.//m:oMath|.//w:br[@w:type='page']")
+                    and _is_heading_paragraph_xml(heading)):
+                selected.extend((intro, heading))
     for node in selected:
         _set_paragraph_xml_flag(node, "w:keepLines", True)
         _set_paragraph_xml_flag(node, "w:keepNext", True)
-    return selected
+    return list(reversed(selected))
 
 
 def _paragraph_style_id_from_xml(p_element) -> str:
@@ -7664,6 +7551,7 @@ def _render_declared_diagram(doc, spec):
             picture.alignment = WD_ALIGN_PARAGRAPH.CENTER
             set_paragraph_rtl(picture, False)
             picture.paragraph_format.keep_together = True
+            picture.paragraph_format.keep_with_next = False
             picture.paragraph_format.space_before = Pt(0)
             picture.paragraph_format.space_after = Pt(0)
             picture.paragraph_format.line_spacing = 1.0
@@ -9729,6 +9617,63 @@ def _stack_slash_separated_conditions_inline(inline_token):
     return cloned
 
 
+def _blank_form_widths(rows, total_width: float) -> list[float] | None:
+    """Estimate fit for a completely blank logsheet, preserving writing space.
+
+    This is not a general text-fit algorithm; dense wide tables still use
+    landscape. Measurements are conservative, not a Word line-layout oracle.
+    """
+    n = len(rows[0])
+    if n < 7 or len(rows) < 2 or any(len(row) != n for row in rows):
+        return None
+    if any((getattr(cell.get("inline"), "content", "") or "").strip() for row in rows[1:] for cell in row):
+        return None
+    floors = []
+    for cell in rows[0]:
+        text = str(getattr(cell.get("inline"), "content", "") or "")
+        plain = re.sub(r"\$[^$]*\$", "", text)
+        longest = max((len(word) for word in plain.split()), default=1)
+        minimum = max(.64, longest * TABLE_FONT_SIZE * .46 / 72 + .13)
+        if re.search(r"امضا|امضاء|signature", plain, re.I):
+            minimum = max(minimum, .96)
+        floors.append(minimum)
+    if sum(floors) > total_width:
+        return None
+    extra = (total_width - sum(floors)) / n
+    return [w + extra for w in floors]
+
+
+def _adaptive_table_widths(rows, total_width: float) -> list[float]:
+    """Allocate width by text demand without shrinking fonts or dropping data.
+
+    Keep wide forms' blank writing columns usable. Estimates are deliberately
+    conservative; actual line breaking remains a Word layout responsibility.
+    """
+    n = max(len(row) for row in rows)
+    if n < 2 or n >= 7:
+        return [total_width / n] * n
+    demands = []
+    minimums = []
+    for c in range(n):
+        texts = [str(getattr(row[c].get("inline"), "content", "") or "") if c < len(row) else "" for row in rows]
+        filled = [t for t in texts[1:] if t.strip()]
+        # Prefer narrow numeric/ordinal columns, wide narrative columns.
+        numeric = bool(filled) and all(re.fullmatch(r"[\s0-9۰-۹٠-٩.,٫%+−-]+", t) for t in filled)
+        lengths = sorted(len(t) for t in filled)
+        demand = max(8., len(texts[0]) * .60, lengths[int((len(lengths)-1)*.80)] if lengths else 0)
+        if numeric: demand = min(demand, 11.)
+        blank_form = len(texts)>1 and not filled
+        if blank_form: demand = max(demand, 27.)
+        minimums.append(.50 if numeric else (1.05 if blank_form else .78))
+        demands.append(demand ** .65)
+    if sum(minimums) >= total_width:
+        return [total_width / n] * n
+    surplus=total_width-sum(minimums)
+    widths=[lo+surplus*d/sum(demands) for lo,d in zip(minimums,demands)]
+    widths[-1] += total_width-sum(widths)
+    return widths
+
+
 def render_markdown_table(
     doc,
     tokens: list,
@@ -9802,7 +9747,8 @@ def render_markdown_table(
     _prepare_previous_content_for_table(doc)
 
     # جدول‌های هفت‌ستونی یا بیشتر به Landscape منتقل می‌شوند.
-    landscape_used = column_count >= 7 and PAGE_ORIENTATION != "landscape"
+    form_widths = _blank_form_widths(rows, usable_width_inches)
+    landscape_used = column_count >= 7 and form_widths is None and PAGE_ORIENTATION != "landscape"
 
     if landscape_used:
 
@@ -9873,16 +9819,35 @@ def render_markdown_table(
 
     bidi_visual.set(qn("w:val"), "1")
 
-    col_width = usable_width_inches / column_count
+    column_widths = _blank_form_widths(rows, usable_width_inches) or _adaptive_table_widths(rows, usable_width_inches)
+    # Short checklists should not leave one isolated data row on a prior
+    # page. Use conservative height estimation, not a blanket keep-all rule.
+    body_texts = [str(getattr(cell.get("inline"), "content", "") or "") for row in rows[1:] for cell in row]
+    checklist = any(re.search(r"\[[ xX]\]", value) for value in body_texts)
+    estimated_height = 0.0
+    for source_row in rows:
+        line_counts = []
+        for c, cell in enumerate(source_row):
+            value = str(getattr(cell.get("inline"), "content", "") or "")
+            # Estimate with a relatively wide character and reserve padding.
+            chars_per_line = max(5, int((column_widths[c] * 72 - 10) / (TABLE_FONT_SIZE * .65)))
+            line_counts.append(max(1, (len(value) + chars_per_line - 1) // chars_per_line))
+        estimated_height += max(line_counts, default=1) * TABLE_FONT_SIZE * 1.45 + 8
+    section = doc.sections[-1]
+    usable_height_pt = (section.page_height.inches-section.top_margin.inches-section.bottom_margin.inches)*72
+    keep_short_form = checklist and len(rows) <= 9 and estimated_height <= usable_height_pt * .62
 
-    for c in range(column_count):
-        table.columns[c].width = Inches(col_width)
+    for c, width in enumerate(column_widths):
+        table.columns[c].width = Inches(width)
 
     for r_idx, source_row in enumerate(rows):
 
         row = table.rows[r_idx]
 
         set_row_cant_split(row)
+        if r_idx > 0 and form_widths is not None:
+            row.height = Inches(.30)
+            row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
 
         if r_idx == 0:
             set_repeat_table_header(row)
@@ -9897,6 +9862,7 @@ def render_markdown_table(
 
             cell = row.cells[c_idx]
 
+            col_width = column_widths[c_idx]
             set_cell_width(cell, col_width)
             set_cell_margins(cell)
 
@@ -9956,6 +9922,8 @@ def render_markdown_table(
                 rtl=paragraph_is_rtl,
             )
             p.paragraph_format.keep_together = True
+            if keep_short_form and r_idx < len(rows)-1:
+                p.paragraph_format.keep_with_next = True
             # تنظیم جهت سلول مستقل از ترتیب دیداری ستون‌هاست.
             if paragraph_is_rtl:
                 set_paragraph_rtl(p, True)
@@ -9995,9 +9963,11 @@ def render_markdown_table(
         spacer = doc.add_paragraph()
         spacer.paragraph_format.space_before = Pt(0)
         spacer.paragraph_format.space_after = Pt(3)
+        spacer.paragraph_format.line_spacing = Pt(1)
+        spacer.paragraph_format.keep_with_next = False
 
     # بازگشت به حالت Portrait پس از جدول عریض
-    if landscape_used:
+    if landscape_used and i + 1 < len(tokens):
 
         portrait = doc.add_section(WD_SECTION.NEW_PAGE)
         _compact_last_section_break_paragraph(doc)
