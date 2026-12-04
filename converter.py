@@ -82,6 +82,7 @@ SPYDER_PROFILE = "tender"
 # fast / balanced / publication (independent of document profile)
 SPYDER_PROCESSING_MODE = "balanced"
 SPYDER_WORD_TIMEOUT_SECONDS = None  # defaults: 180 / 900 seconds
+SPYDER_STRICT_CONTENT = False  # True: block recognized production-content leakage
 PANDOC_TIMEOUT_SECONDS = 30
 ENABLE_PERSISTENT_MATH_CACHE = True
 MATH_CACHE_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache") / "MarkdownToWord" / "omml-v1"
@@ -12664,6 +12665,10 @@ def main() -> int:
     parser.add_argument("--processing-mode", choices=("fast", "balanced", "publication"), default=None)
     parser.add_argument("--word-timeout", type=int, default=None)
     parser.add_argument("--no-math-cache", action="store_true")
+    parser.add_argument("--strict-content", action="store_true", default=SPYDER_STRICT_CONTENT,
+                        help="کنترل نشت محتوای داخلی و جای‌نگهدارها؛ موارد قطعی مانع انتشار می‌شوند.")
+    parser.add_argument("--content-context", choices=("audience", "technical-documentation"), default="audience",
+                        help="نوع بافت کنترل محتوا؛ technical-documentation فقط برای سندی که واقعاً درباره تولید سند است.")
     args = parser.parse_args()
     mode = args.processing_mode or SPYDER_PROCESSING_MODE
     if mode not in {"fast", "balanced", "publication"}:
@@ -12778,8 +12783,24 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 2
 
+    content_findings = []
+    if args.strict_content:
+        import content_gate
+        content_report_path = output_path.with_suffix(".content-qa.json")
+        try:
+            content_findings = content_gate.inspect_markdown(markdown_source, args.content_context)
+            content_status = "BLOCKED" if content_gate.blocked(content_findings) else ("REVIEW_REQUIRED" if content_findings else "SCREEN_PASS")
+            content_gate.write_report(content_report_path, content_findings, [], args.content_context, "source", content_status)
+        except Exception as exc:
+            print(f"Content screening failed: {exc}", file=sys.stderr)
+            return 2
+        _progress(f"Content screen (source): {content_status}; {len(content_findings)} findings | {content_report_path}")
+        if content_gate.blocked(content_findings):
+            print("Content integrity: source contains blocking publication findings; see separate QA report.", file=sys.stderr)
+            return 2
+
     if args.preflight_only:
-        print("اعتبارسنجی پیش‌پرواز موفق بود؛ مشکل شناخته‌شده‌ای در منبع پیدا نشد.")
+        print("اعتبارسنجی پیش‌پرواز موفق بود؛ مورد مسدودکننده در کنترل‌های انجام‌شده پیدا نشد.")
         if preflight_repairs:
             print(
                 f"تعداد {preflight_repairs} الگوی LaTeX در حافظه بازیابی شد؛ "
@@ -12823,7 +12844,7 @@ def main() -> int:
     publication_stage = None
     try:
         final_output = output_path
-        if STRICT_MATH_MODE:
+        if STRICT_MATH_MODE or args.strict_content:
             final_output.parent.mkdir(parents=True, exist_ok=True)
             publication_stage = tempfile.TemporaryDirectory(prefix=".dpe-publication-", dir=final_output.parent)
             output_path = Path(publication_stage.name) / final_output.name
@@ -12869,6 +12890,15 @@ def main() -> int:
 
         if STRICT_MATH_MODE:
             _verify_saved_math(result, expected_math, "postprocess")
+        if args.strict_content:
+            output_findings = content_gate.inspect_docx(result, args.content_context)
+            combined_findings = content_findings + output_findings
+            content_status = "BLOCKED" if content_gate.blocked(combined_findings) else ("REVIEW_REQUIRED" if combined_findings else "SCREEN_PASS")
+            content_gate.write_report(content_report_path, content_findings, output_findings, args.content_context, "postprocess", content_status)
+            _progress(f"Content screen (postprocess): {content_status}; {len(output_findings)} output findings | {content_report_path}")
+            if content_gate.blocked(combined_findings):
+                raise RuntimeError("Content integrity: output contains blocking findings; publication blocked")
+        if STRICT_MATH_MODE or args.strict_content:
             if word_failed:
                 raise RuntimeError("Strict publication blocked: requested Word postprocessing failed")
             # Report metadata must identify the published path, not the staging directory.
