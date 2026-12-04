@@ -1,0 +1,30 @@
+name: Baseline structural probes
+
+on:
+  workflow_dispatch:
+    inputs:
+      strict:
+        description: Fail on any publication probe failure
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  probes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y pandoc
+      - run: python -m py_compile converter.py
+      - name: Observe known baseline defects (not release approval)
+        if: ${{ !inputs.strict }}
+        run: python tests/run_baseline.py --observe-baseline
+      - name: Strict publication probes
+        if: ${{ inputs.strict }}
+        run: python tests/run_baseline.py
