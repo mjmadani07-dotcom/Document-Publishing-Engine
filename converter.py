@@ -91,7 +91,7 @@ SPYDER_PROCESSING_MODE = "balanced"
 SPYDER_WORD_TIMEOUT_SECONDS = None  # defaults: 180 / 900 seconds
 SPYDER_STRICT_CONTENT = False  # True: block recognized production-content leakage
 SPYDER_DIAGRAM_RENDERER = "graphviz"  # graphviz / svg (optional Inkscape CLI)
-SPYDER_DIAGRAM_FONT = None  # optional installed font name for diagrams
+SPYDER_DIAGRAM_FONT = None  # auto: prefer Vazirmatn; explicit installed family overrides
 SPYDER_STRICT_DIAGRAMS = False  # require audited embedded images; no silent fallback
 PANDOC_TIMEOUT_SECONDS = 30
 ENABLE_PERSISTENT_MATH_CACHE = True
@@ -7367,7 +7367,12 @@ def _render_declared_diagram(doc, spec):
         try:
             sec = doc.sections[-1]
             available_height = sec.page_height.inches - sec.top_margin.inches - sec.bottom_margin.inches
-            font = DIAGRAM_FONT or FONT_NAME
+            from diagram_fonts import select_font
+            font_choice = select_font(DIAGRAM_FONT, FONT_NAME)
+            font = font_choice['font_selected']
+            if font_choice['font_warning']:
+                warnings_local.append(font_choice['font_warning'])
+                _progress(font_choice['font_warning'])
             if renderer_name == 'svg':
                 from svg_diagram_backend import render as render_svg
                 rendered = render_svg(spec, font, width, available_height - 2.2, grayscale=TENDER_GRAYSCALE_ENABLED)
@@ -7397,7 +7402,7 @@ def _render_declared_diagram(doc, spec):
                     'nodes_rendered':counts['nodes'],'edges_rendered':counts['edges'],'labels_rendered':counts['labels'],
                     'width_inches':round(rendered['width'],3),'height_inches':round(rendered['height'],3),
                     'effective_font_pt':rendered['effective_font_pt'],'pixel_size':rendered['pixel_size'],
-                    'font_requested':rendered['font'],'visual_layout':'rendered_pending_review', 'warnings':warnings_local,
+                    **font_choice,'visual_layout':'rendered_pending_review', 'warnings':warnings_local,
                     'image_name':image_name,'image_sha256':hashlib.sha256(rendered['png']).hexdigest(),
                     **{k:rendered[k] for k in ('layout_strategy','effective_dpi','grayscale') if k in rendered},
                     **({'text_lines_checked':counts['text_lines_checked']} if 'text_lines_checked' in counts else {})}
@@ -12529,7 +12534,7 @@ def main() -> int:
     parser.add_argument("--content-context", choices=("audience", "technical-documentation"), default="audience",
                         help="نوع بافت کنترل محتوا؛ technical-documentation فقط برای سندی که واقعاً درباره تولید سند است.")
     parser.add_argument("--diagram-renderer", choices=("graphviz", "svg"), default=None)
-    parser.add_argument("--diagram-font", default=None, help="Installed font name for diagram images")
+    parser.add_argument("--diagram-font", default=None, help="Installed font family for diagram images (default: prefer Vazirmatn)")
     parser.add_argument("--strict-diagrams", action="store_true", default=SPYDER_STRICT_DIAGRAMS)
     args = parser.parse_args()
     spyder_input = not args.input
