@@ -177,6 +177,303 @@ def _resolve_config_path(value: str | Path | None, config_dir: Path) -> Path | N
     return path.resolve()
 
 
+# Built-in defaults mirror the shipped JSON. Keep them synchronized using the parity test.
+BUILTIN_PROFILE_SETTINGS = json.loads(r'''
+{
+  "general": {
+    "renderer_style": "standard",
+    "page": {
+      "width_cm": 21.0,
+      "height_cm": 29.7,
+      "orientation": "portrait",
+      "margins_cm": {
+        "left": 2.2,
+        "right": 2.2,
+        "top": 2.2,
+        "bottom": 2.0
+      }
+    },
+    "fonts": {
+      "persian": "B Nazanin",
+      "latin": "Times New Roman",
+      "code": "Consolas",
+      "body_size_pt": 11.0,
+      "table_size_pt": 9.0,
+      "font_file": null
+    },
+    "theme": {
+      "navy": "1F3864",
+      "table_header_fill": "D9E2F3",
+      "table_alt_fill": "F5F7FA",
+      "code_fill": "F3F5F7",
+      "border_color": "808080"
+    },
+    "branding": {
+      "project_title": "",
+      "employer_logo": null,
+      "contractor_logo": null
+    },
+    "header": {
+      "enabled": false
+    },
+    "footer": {
+      "enabled": false
+    },
+    "cover": {
+      "enabled": false
+    },
+    "toc": {
+      "enabled": false
+    },
+    "appendix_separator_pages": false,
+    "page_borders": false,
+    "tender_grayscale": false,
+    "metadata": {
+      "subject": "",
+      "author": ""
+    },
+    "toc_level_start_indent_cm": {
+      "1": 0.0,
+      "2": 0.45,
+      "3": 0.9
+    }
+  },
+  "technical": {
+    "renderer_style": "standard",
+    "page": {
+      "width_cm": 21.0,
+      "height_cm": 29.7,
+      "orientation": "portrait",
+      "margins_cm": {
+        "left": 2.0,
+        "right": 2.0,
+        "top": 2.4,
+        "bottom": 2.0
+      }
+    },
+    "fonts": {
+      "persian": "B Nazanin",
+      "latin": "Times New Roman",
+      "code": "Consolas",
+      "body_size_pt": 10.5,
+      "table_size_pt": 8.5,
+      "font_file": null
+    },
+    "theme": {
+      "navy": "1F3864",
+      "table_header_fill": "D9E2F3",
+      "table_alt_fill": "F5F7FA",
+      "code_fill": "F3F5F7",
+      "border_color": "808080"
+    },
+    "branding": {
+      "project_title": "",
+      "employer_logo": null,
+      "contractor_logo": null
+    },
+    "header": {
+      "enabled": false
+    },
+    "footer": {
+      "enabled": false
+    },
+    "cover": {
+      "enabled": false
+    },
+    "toc": {
+      "enabled": false
+    },
+    "appendix_separator_pages": false,
+    "page_borders": false,
+    "tender_grayscale": false,
+    "metadata": {
+      "subject": "سند فنی",
+      "author": ""
+    },
+    "toc_level_start_indent_cm": {
+      "1": 0.0,
+      "2": 0.45,
+      "3": 0.9
+    }
+  },
+  "formal": {
+    "renderer_style": "standard",
+    "page": {
+      "width_cm": 21.0,
+      "height_cm": 29.7,
+      "orientation": "portrait",
+      "margins_cm": {
+        "left": 2.0,
+        "right": 2.0,
+        "top": 2.8,
+        "bottom": 2.2
+      }
+    },
+    "fonts": {
+      "persian": "B Nazanin",
+      "latin": "Times New Roman",
+      "code": "Consolas",
+      "body_size_pt": 11.0,
+      "table_size_pt": 9.0,
+      "font_file": null
+    },
+    "theme": {
+      "navy": "222222",
+      "table_header_fill": "E7E7E7",
+      "table_alt_fill": "F7F7F7",
+      "code_fill": "F4F4F4",
+      "border_color": "555555"
+    },
+    "branding": {
+      "project_title": "",
+      "employer_logo": null,
+      "contractor_logo": null
+    },
+    "header": {
+      "enabled": false
+    },
+    "footer": {
+      "enabled": true
+    },
+    "cover": {
+      "enabled": false
+    },
+    "toc": {
+      "enabled": false
+    },
+    "appendix_separator_pages": false,
+    "page_borders": false,
+    "tender_grayscale": false,
+    "metadata": {
+      "subject": "سند رسمی",
+      "author": ""
+    },
+    "toc_level_start_indent_cm": {
+      "1": 0.0,
+      "2": 0.45,
+      "3": 0.9
+    }
+  },
+  "academic": {
+    "renderer_style": "standard",
+    "page": {
+      "width_cm": 21.0,
+      "height_cm": 29.7,
+      "orientation": "portrait",
+      "margins_cm": {
+        "left": 2.5,
+        "right": 2.5,
+        "top": 2.5,
+        "bottom": 2.5
+      }
+    },
+    "fonts": {
+      "persian": "B Nazanin",
+      "latin": "Times New Roman",
+      "code": "Consolas",
+      "body_size_pt": 12.0,
+      "table_size_pt": 9.5,
+      "font_file": null
+    },
+    "theme": {
+      "navy": "1F3864",
+      "table_header_fill": "EAF0F8",
+      "table_alt_fill": "F7F9FC",
+      "code_fill": "F3F5F7",
+      "border_color": "808080"
+    },
+    "branding": {
+      "project_title": "",
+      "employer_logo": null,
+      "contractor_logo": null
+    },
+    "header": {
+      "enabled": false
+    },
+    "footer": {
+      "enabled": true
+    },
+    "cover": {
+      "enabled": false
+    },
+    "toc": {
+      "enabled": false
+    },
+    "appendix_separator_pages": false,
+    "page_borders": false,
+    "tender_grayscale": false,
+    "metadata": {
+      "subject": "سند پژوهشی / دانشگاهی",
+      "author": ""
+    },
+    "toc_level_start_indent_cm": {
+      "1": 0.0,
+      "2": 0.45,
+      "3": 0.9
+    }
+  },
+  "tender": {
+    "renderer_style": "tender",
+    "page": {
+      "width_cm": 21.0,
+      "height_cm": 29.7,
+      "orientation": "portrait",
+      "margins_cm": {
+        "left": 1.55,
+        "right": 1.55,
+        "top": 3.8,
+        "bottom": 1.9
+      }
+    },
+    "fonts": {
+      "persian": "B Nazanin",
+      "latin": "Times New Roman",
+      "code": "Times New Roman",
+      "body_size_pt": 10.5,
+      "table_size_pt": 8.5,
+      "font_file": null
+    },
+    "theme": {
+      "navy": "111111",
+      "table_header_fill": "EAEAEA",
+      "table_alt_fill": "F7F7F7",
+      "code_fill": "F7F7F7",
+      "border_color": "000000"
+    },
+    "branding": {
+      "project_title": "",
+      "employer_logo": null,
+      "contractor_logo": null
+    },
+    "header": {
+      "enabled": true
+    },
+    "footer": {
+      "enabled": true
+    },
+    "cover": {
+      "enabled": true
+    },
+    "toc": {
+      "enabled": true
+    },
+    "appendix_separator_pages": true,
+    "page_borders": true,
+    "tender_grayscale": true,
+    "metadata": {
+      "subject": "سند رسمی / مناقصه",
+      "author": ""
+    },
+    "toc_level_start_indent_cm": {
+      "1": 0.0,
+      "2": 0.45,
+      "3": 0.9
+    }
+  }
+}
+''')
+
+
 def set_document_profile(profile: str | None = None, config_path: str | Path | None = None) -> None:
     """بارگذاری پروفایل و پیکربندی سند بدون وابسته‌کردن موتور به یک پروژه خاص."""
     global ACTIVE_DOCUMENT_PROFILE, ACTIVE_PROFILE_NAME, CURRENT_CONFIG_PATH
@@ -201,7 +498,17 @@ def set_document_profile(profile: str | None = None, config_path: str | Path | N
     elif config_path is not None:
         raise FileNotFoundError(f"فایل پیکربندی پیدا نشد: {config_file}")
 
-    profiles = raw_config.get("profiles", {}) if isinstance(raw_config, dict) else {}
+    if not isinstance(raw_config, dict):
+        raise ValueError("پیکربندی باید یک شیء JSON باشد.")
+    if "config_version" in raw_config and (type(raw_config["config_version"]) is not int or raw_config["config_version"] != 1):
+        raise ValueError("config_version پشتیبانی‌نشده؛ نسخه معتبر 1 است.")
+    profiles = raw_config.get("profiles", {})
+    if not isinstance(profiles, dict):
+        raise ValueError("profiles باید یک شیء JSON باشد.")
+    if "default_profile" in raw_config and not isinstance(raw_config["default_profile"], str):
+        raise ValueError("default_profile باید رشته باشد.")
+    if profile is not None and not isinstance(profile, str):
+        raise ValueError("نام پروفایل باید رشته باشد.")
     selected = (profile or raw_config.get("default_profile") or "general").strip().lower()
     # نام standard برای سازگاری با نسخه‌های پیشین، معادل پروفایل general است.
     if selected == "standard":
@@ -230,7 +537,7 @@ def set_document_profile(profile: str | None = None, config_path: str | Path | N
         "toc_level_start_indent_cm": {"1": 0.0, "2": 0.45, "3": 0.90},
         "heading_styles": {},
     }
-    settings = _deep_merge(defaults, selected_settings)
+    settings = _deep_merge(_deep_merge(defaults, BUILTIN_PROFILE_SETTINGS[selected]), selected_settings)
 
     renderer_style = str(settings.get("renderer_style", "standard")).lower()
     if renderer_style not in {"standard", "tender"}:
