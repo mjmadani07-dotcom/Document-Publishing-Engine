@@ -1,0 +1,9 @@
+# Candidate runtime dependencies; exact tested environment in reports/baseline-initial.md.
+python-docx
+markdown-it-py
+Pillow
+lxml
+mdit-py-plugins
+matplotlib
+# Optional Windows Word COM: pywin32 (install only where authorized).
+# External: Pandoc and installed Persian/Latin fonts.
