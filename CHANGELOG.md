@@ -16,4 +16,5 @@
 - #16–#17: adaptive tables, page transitions, compact branding; Persian dynamic digits remain unresolved.
 - #18: populated wide table fit estimates, leading blank page prevention, repeatable 90-page QA.
 - #19: built-in profile parity, partial JSON overrides and envelope validation.
+- #20: nested configuration validation, optional flat YAML metadata, separate document type, CLI/Spyder precedence and four authoring templates with separate acceptance guidance. Legacy E-1231 output unchanged under identical configuration.
 - All remain draft; earlier portable tests, complete visual review, Word/Windows and release gates required. See ROADMAP and reports.
