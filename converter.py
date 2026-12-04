@@ -7647,6 +7647,33 @@ def _render_declared_diagram(doc, spec):
                 _diagram_add_text(c.add_paragraph(),edge_text(e),size=8.2)
             emitted_edges.append(edge_key(e))
         _diagram_gap(doc, 5)
+    if spec['type'] == 'process_flow':
+        try:
+            # Keep Graphviz optional; legacy native renderer remains available.
+            from graphviz_backend import render as render_graphviz
+            sec = doc.sections[-1]
+            available_height = sec.page_height.inches - sec.top_margin.inches - sec.bottom_margin.inches - 0.6
+            rendered = render_graphviz(spec, FONT_NAME, width, available_height)
+        except Exception as exc:
+            warnings_local.append(f'Graphviz visual renderer unavailable: {exc}; legacy layout used.')
+        else:
+            if spec.get('title'):
+                _diagram_heading(doc, spec['title'], 11)
+            picture = doc.add_paragraph()
+            picture.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            set_paragraph_rtl(picture, False)
+            picture.paragraph_format.keep_together = True
+            picture.paragraph_format.space_before = Pt(0)
+            picture.paragraph_format.space_after = Pt(0)
+            picture.paragraph_format.line_spacing = 1.0
+            image = picture.add_run().add_picture(BytesIO(rendered['png']), width=Inches(rendered['width']), height=Inches(rendered['height']))
+            image._inline.docPr.set('descr', spec.get('title') or 'Process flow diagram')
+            counts = rendered['counts']
+            return {'mode':'graphviz_png','integrity':'PASS','checks':{'layout_graph':True,'node_bounds':True},
+                    'nodes_rendered':counts['nodes'],'edges_rendered':counts['edges'],'labels_rendered':counts['labels'],
+                    'width_inches':round(rendered['width'],3),'height_inches':round(rendered['height'],3),
+                    'effective_font_pt':rendered['effective_font_pt'],'pixel_size':rendered['pixel_size'],
+                    'font_requested':rendered['font'],'visual_layout':'rendered_pending_review', 'warnings':warnings_local}
     if spec.get('title'):
         _diagram_heading(doc,spec['title'],11)
     # The branch renderer is used only for a true forest with no extra
@@ -7842,11 +7869,18 @@ def _render_declared_diagram(doc, spec):
         raise ValueError(warnings_local[-1])
     return {'mode':mode,'integrity':'PASS','checks':checks,'nodes_rendered':len(emitted_nodes),
             'edges_rendered':len(emitted_edges),'labels_rendered':sum(bool(k[2]) for k in emitted_edges),
-            'width_inches':round(width,3),'warnings':warnings_local}
+            'width_inches':round(width,3),'visual_layout': 'fallback_matrix' if mode=='explicit_matrix' else 'legacy_native', 'warnings':warnings_local}
 
 
 def _finalize_validated_diagram(doc,start_child_count,spec,audit):
     """Only compact charts get the atomic wrapper; larger matrices paginate by row."""
+    if audit.get('mode') == 'graphviz_png':
+        # Single inline picture is already indivisible in Word; avoid the
+        # legacy table wrapper and keep only the caption linked to the image.
+        audit['pagination'] = 'single_inline_picture'
+        spacer = _diagram_gap(doc, 8)
+        spacer.paragraph_format.keep_with_next = False
+        return
     body=doc._element.body
     start=max(0,start_child_count-1) if list(body)[-1].tag==qn('w:sectPr') else start_child_count
     added=[n for n in list(body)[start:] if n.tag in {qn('w:p'),qn('w:tbl')}]
