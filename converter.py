@@ -90,6 +90,9 @@ SPYDER_PROFILE = "tender"
 SPYDER_PROCESSING_MODE = "balanced"
 SPYDER_WORD_TIMEOUT_SECONDS = None  # defaults: 180 / 900 seconds
 SPYDER_STRICT_CONTENT = False  # True: block recognized production-content leakage
+SPYDER_DIAGRAM_RENDERER = "graphviz"  # graphviz / svg (optional Inkscape CLI)
+SPYDER_DIAGRAM_FONT = None  # optional installed font name for diagrams
+SPYDER_STRICT_DIAGRAMS = False  # require audited embedded images; no silent fallback
 PANDOC_TIMEOUT_SECONDS = 30
 ENABLE_PERSISTENT_MATH_CACHE = True
 MATH_CACHE_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".cache") / "MarkdownToWord" / "omml-v1"
@@ -2795,6 +2798,9 @@ def _is_appendix_heading(heading_text: str) -> bool:
 MATH_CONVERSION_REPORT: list[dict[str, Any]] = []
 MARKDOWN_MATH_WARNINGS: list[str] = []
 STRICT_MATH_MODE = False
+DIAGRAM_RENDERER = "graphviz"
+DIAGRAM_FONT = None
+STRICT_DIAGRAMS = False
 
 
 def _unescaped_double_dollar_positions(line: str) -> list[int]:
@@ -7353,15 +7359,21 @@ def _render_declared_diagram(doc, spec):
                 _diagram_add_text(c.add_paragraph(),edge_text(e),size=8.2)
             emitted_edges.append(edge_key(e))
         _diagram_gap(doc, 5)
-    if spec['type'] == 'process_flow':
+    if DIAGRAM_RENDERER == 'svg' or spec['type'] == 'process_flow':
+        renderer_name = DIAGRAM_RENDERER
         try:
-            # Keep Graphviz optional; legacy native renderer remains available.
-            from graphviz_backend import render as render_graphviz
             sec = doc.sections[-1]
-            available_height = sec.page_height.inches - sec.top_margin.inches - sec.bottom_margin.inches - 0.6
-            rendered = render_graphviz(spec, FONT_NAME, width, available_height)
+            available_height = sec.page_height.inches - sec.top_margin.inches - sec.bottom_margin.inches
+            font = DIAGRAM_FONT or FONT_NAME
+            if renderer_name == 'svg':
+                from svg_diagram_backend import render as render_svg
+                rendered = render_svg(spec, font, width, available_height - 2.2, grayscale=TENDER_GRAYSCALE_ENABLED)
+            else:
+                from graphviz_backend import render as render_graphviz
+                rendered = render_graphviz(spec, font, width, available_height - 0.6)
         except Exception as exc:
-            warnings_local.append(f'Graphviz visual renderer unavailable: {exc}; legacy layout used.')
+            name = 'SVG' if renderer_name == 'svg' else 'Graphviz'
+            warnings_local.append(f'{name} visual renderer unavailable: {exc}; legacy layout used.')
         else:
             if spec.get('title'):
                 _diagram_heading(doc, spec['title'], 11)
@@ -7374,13 +7386,18 @@ def _render_declared_diagram(doc, spec):
             picture.paragraph_format.space_after = Pt(0)
             picture.paragraph_format.line_spacing = 1.0
             image = picture.add_run().add_picture(BytesIO(rendered['png']), width=Inches(rendered['width']), height=Inches(rendered['height']))
-            image._inline.docPr.set('descr', spec.get('title') or 'Process flow diagram')
+            image_name = f'DPE_Diagram_{len(DIAGRAM_CONVERSION_REPORT)+1}'
+            image._inline.docPr.set('name', image_name)
+            image._inline.docPr.set('descr', spec.get('title') or 'Declared diagram')
             counts = rendered['counts']
-            return {'mode':'graphviz_png','integrity':'PASS','checks':{'layout_graph':True,'node_bounds':True},
+            return {'mode':renderer_name+'_png','integrity':'PASS','checks':{'layout_graph':True,'node_bounds':True},
                     'nodes_rendered':counts['nodes'],'edges_rendered':counts['edges'],'labels_rendered':counts['labels'],
                     'width_inches':round(rendered['width'],3),'height_inches':round(rendered['height'],3),
                     'effective_font_pt':rendered['effective_font_pt'],'pixel_size':rendered['pixel_size'],
-                    'font_requested':rendered['font'],'visual_layout':'rendered_pending_review', 'warnings':warnings_local}
+                    'font_requested':rendered['font'],'visual_layout':'rendered_pending_review', 'warnings':warnings_local,
+                    'image_name':image_name,'image_sha256':hashlib.sha256(rendered['png']).hexdigest(),
+                    **{k:rendered[k] for k in ('layout_strategy','effective_dpi','grayscale') if k in rendered},
+                    **({'text_lines_checked':counts['text_lines_checked']} if 'text_lines_checked' in counts else {})}
     if spec.get('title'):
         _diagram_heading(doc,spec['title'],11)
     # The branch renderer is used only for a true forest with no extra
@@ -7581,7 +7598,7 @@ def _render_declared_diagram(doc, spec):
 
 def _finalize_validated_diagram(doc,start_child_count,spec,audit):
     """Only compact charts get the atomic wrapper; larger matrices paginate by row."""
-    if audit.get('mode') == 'graphviz_png':
+    if audit.get('mode') in {'graphviz_png', 'svg_png'}:
         # Single inline picture is already indivisible in Word; avoid the
         # legacy table wrapper and keep only the caption linked to the image.
         audit['pagination'] = 'single_inline_picture'
@@ -10506,6 +10523,10 @@ def convert_markdown_to_docx(
             verified_count = _verify_math_integrity(doc.element, strict_math_source, strict_math_spans, Path(verify_dir))
         _progress(f"Math integrity (pre-save): PASS ({verified_count} equations)")
 
+    if STRICT_DIAGRAMS:
+        from diagram_gate import require_audited_diagrams
+        require_audited_diagrams(DIAGRAM_CONVERSION_REPORT, DIAGRAM_RENDERER)
+
     if STRICT_MATH_MODE:
         expected = tuple(_math_tree_signature(node) for node in doc.element.iter(f"{{{_MATH_NS}}}oMath"))
         with tempfile.TemporaryDirectory(prefix=".dpe-save-", dir=output_path.parent) as stage_dir:
@@ -12518,6 +12539,9 @@ def main() -> int:
                         help="کنترل نشت محتوای داخلی و جای‌نگهدارها؛ موارد قطعی مانع انتشار می‌شوند.")
     parser.add_argument("--content-context", choices=("audience", "technical-documentation"), default="audience",
                         help="نوع بافت کنترل محتوا؛ technical-documentation فقط برای سندی که واقعاً درباره تولید سند است.")
+    parser.add_argument("--diagram-renderer", choices=("graphviz", "svg"), default=None)
+    parser.add_argument("--diagram-font", default=None, help="Installed font name for diagram images")
+    parser.add_argument("--strict-diagrams", action="store_true", default=SPYDER_STRICT_DIAGRAMS)
     args = parser.parse_args()
     spyder_input = not args.input
     mode = args.processing_mode or SPYDER_PROCESSING_MODE
@@ -12598,8 +12622,11 @@ def main() -> int:
     global MD_FILE
     MD_FILE = Path(args.input).expanduser().resolve()
 
-    global STRICT_MATH_MODE
+    global STRICT_MATH_MODE, DIAGRAM_RENDERER, DIAGRAM_FONT, STRICT_DIAGRAMS
     STRICT_MATH_MODE = bool(args.strict_math)
+    DIAGRAM_RENDERER = args.diagram_renderer or (SPYDER_DIAGRAM_RENDERER if spyder_input else "graphviz")
+    DIAGRAM_FONT = args.diagram_font or (SPYDER_DIAGRAM_FONT if spyder_input else None)
+    STRICT_DIAGRAMS = bool(args.strict_diagrams)
 
     if not args.input:
         parser.error("مسیر فایل ورودی Markdown الزامی است.")
@@ -12697,7 +12724,7 @@ def main() -> int:
     publication_stage = None
     try:
         final_output = output_path
-        if STRICT_MATH_MODE or args.strict_content:
+        if STRICT_MATH_MODE or args.strict_content or STRICT_DIAGRAMS:
             final_output.parent.mkdir(parents=True, exist_ok=True)
             publication_stage = tempfile.TemporaryDirectory(prefix=".dpe-publication-", dir=final_output.parent)
             output_path = Path(publication_stage.name) / final_output.name
@@ -12751,7 +12778,11 @@ def main() -> int:
             _progress(f"Content screen (postprocess): {content_status}; {len(output_findings)} output findings | {content_report_path}")
             if content_gate.blocked(combined_findings):
                 raise RuntimeError("Content integrity: output contains blocking findings; publication blocked")
-        if STRICT_MATH_MODE or args.strict_content:
+        if STRICT_DIAGRAMS:
+            from diagram_gate import verify_embedded_images
+            verify_embedded_images(result, DIAGRAM_CONVERSION_REPORT)
+            _progress(f"Diagram image integrity: PASS ({len(DIAGRAM_CONVERSION_REPORT)} audited images; visual review pending)")
+        if STRICT_MATH_MODE or args.strict_content or STRICT_DIAGRAMS:
             if word_failed:
                 raise RuntimeError("Strict publication blocked: requested Word postprocessing failed")
             # Report metadata must identify the published path, not the staging directory.
