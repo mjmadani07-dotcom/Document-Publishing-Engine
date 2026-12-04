@@ -9533,6 +9533,45 @@ def _blank_form_widths(rows, total_width: float) -> list[float] | None:
     return [w + extra for w in floors]
 
 
+def _wide_table_widths(rows, total_width: float) -> list[float] | None:
+    """Estimate role-aware widths for populated wide tables; None means no fit.
+
+    This is a conservative planning heuristic, not Word's layout engine. It
+    does not change content or font size. The existing blank-form policy is
+    separate so that writing space is not treated as unused capacity.
+    """
+    n = max(len(row) for row in rows)
+    if n < 7 or len(rows) < 2:
+        return None
+    floors, demands = [], []
+    for c in range(n):
+        texts = [str(getattr(row[c].get("inline"), "content", "") or "") if c < len(row) else "" for row in rows]
+        filled = [t.strip() for t in texts[1:] if t.strip()]
+        numeric = bool(filled) and all(re.fullmatch(r"[+−-]?[0-9۰-۹٠-٩][0-9۰-۹٠-٩.,٫]*\s*(?:%|[A-Za-z°µ²³/]{1,9})?", t) for t in filled)
+        formula = any("$" in t for t in texts)
+        plain = [re.sub(r"\\(?:mathrm|text|operatorname|left|right)\b|[${}*_`]+", "", t) for t in texts]
+        longest = max((len(word) for t in plain for word in t.split()), default=1)
+        floor = max(.54 if numeric else (1.0 if not filled else .92), longest * TABLE_FONT_SIZE * .56 / 72 + .18)
+        if formula:
+            floor = max(floor, 1.04)
+        lengths = sorted(len(t) for t in plain[1:] if t.strip())
+        demand = max(6., len(plain[0]) * .60, lengths[int((len(lengths)-1)*.8)] if lengths else 0)
+        if not numeric and demand > 45:
+            floor = max(floor, 1.35)
+        if not filled:
+            demand = max(demand, 22.)
+        if numeric:
+            demand = min(demand, 12.)
+        floors.append(floor)
+        demands.append(demand ** .65)
+    if sum(floors) > total_width:
+        return None
+    surplus = total_width - sum(floors)
+    widths = [lo + surplus*d/sum(demands) for lo, d in zip(floors, demands)]
+    widths[-1] += total_width - sum(widths)
+    return widths
+
+
 def _adaptive_table_widths(rows, total_width: float) -> list[float]:
     """Allocate width by text demand without shrinking fonts or dropping data.
 
@@ -9636,9 +9675,10 @@ def render_markdown_table(
     # تمام Headingهای متوالی و کپشن جدول به خود جدول متصل می‌شوند.
     _prepare_previous_content_for_table(doc)
 
-    # جدول‌های هفت‌ستونی یا بیشتر به Landscape منتقل می‌شوند.
+    # Wide populated tables use a content-fit estimate, not column count alone.
     form_widths = _blank_form_widths(rows, usable_width_inches)
-    landscape_used = column_count >= 7 and form_widths is None and PAGE_ORIENTATION != "landscape"
+    wide_widths = _wide_table_widths(rows, usable_width_inches) if form_widths is None else None
+    landscape_used = column_count >= 7 and form_widths is None and wide_widths is None and PAGE_ORIENTATION != "landscape"
 
     if landscape_used:
 
@@ -9646,9 +9686,18 @@ def render_markdown_table(
         # منتقل می‌شود؛ نه فقط آخرین کپشن بلافاصله قبل از جدول.
         preamble_nodes = _collect_wide_table_preamble(doc)
 
-        landscape = doc.add_section(WD_SECTION.NEW_PAGE)
-        _compact_last_section_break_paragraph(doc)
-        _relocate_preceding_caption_after_section_break(doc, preamble_nodes)
+        # If the whole initial section is the table's preamble, reuse it.
+        # Moving every preceding paragraph into a new section creates a blank
+        # portrait page. Never reuse a section containing cover/TOC/other content.
+        body_nodes = [node for node in doc._element.body if node.tag != qn("w:sectPr")]
+        reuse_initial = (len(doc.sections) == 1 and not COVER_ENABLED and not TOC_ENABLED
+                         and all(node in preamble_nodes for node in body_nodes))
+        if reuse_initial:
+            landscape = doc.sections[0]
+        else:
+            landscape = doc.add_section(WD_SECTION.NEW_PAGE)
+            _compact_last_section_break_paragraph(doc)
+            _relocate_preceding_caption_after_section_break(doc, preamble_nodes)
         if COVER_ENABLED:
             landscape.different_first_page_header_footer = False
             # شماره‌گذاری صفر فقط برای جلدِ Section اول است؛ Sectionهای بعدی باید ادامه دهند.
@@ -9709,7 +9758,11 @@ def render_markdown_table(
 
     bidi_visual.set(qn("w:val"), "1")
 
-    column_widths = _blank_form_widths(rows, usable_width_inches) or _adaptive_table_widths(rows, usable_width_inches)
+    form_widths = _blank_form_widths(rows, usable_width_inches)
+    wide_widths = _wide_table_widths(rows, usable_width_inches) if form_widths is None else None
+    if column_count >= 7 and form_widths is None and wide_widths is None:
+        warnings.warn("Wide table exceeds estimated readable column widths; review actual Word/PDF layout.", RuntimeWarning)
+    column_widths = form_widths or wide_widths or _adaptive_table_widths(rows, usable_width_inches)
     # Short checklists should not leave one isolated data row on a prior
     # page. Use conservative height estimation, not a blanket keep-all rule.
     body_texts = [str(getattr(cell.get("inline"), "content", "") or "") for row in rows[1:] for cell in row]
