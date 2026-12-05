@@ -1,0 +1,3 @@
+# Launcher verification
+
+Unchanged engine from the previous 82-test checkpoint; original SHA256 manifest verified before packaging. Added Tk start.py, input/output/logos folders, sample and five tests. All five launcher tests passed in Linux (1.285 s), including actual CLI conversion of Persian-named Markdown with native math, embedded header logo and strict QA. Separate Xvfb Tk smoke test exercised file selection, clicking Generate Word, subprocess completion and Word/log output; passed. Prior engine regression results are retained as historical evidence, not rerun in this increment. Windows/Spyder and actual Word COM not exercised; no new dependencies or fonts bundled. New runner includes launcher tests in settings group.
